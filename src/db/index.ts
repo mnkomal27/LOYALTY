@@ -9,11 +9,13 @@ declare global {
 export const createPool = () => {
   if (!global._postgresPool) {
     const databaseUrl = process.env['DATABASE_URL']?.trim();
+    const maxClients = process.env['VERCEL'] ? 3 : 10;
+    const rejectUnauthorized = process.env['PG_SSL_REJECT_UNAUTHORIZED'] !== 'false';
     if (databaseUrl) {
       global._postgresPool = new Pool({
         connectionString: databaseUrl,
-        ssl: { rejectUnauthorized: true },
-        max: 10,
+        ssl: { rejectUnauthorized },
+        max: maxClients,
         idleTimeoutMillis: 15000,
         connectionTimeoutMillis: 15000,
         keepAlive: true,
@@ -25,7 +27,7 @@ export const createPool = () => {
         user: process.env['SQL_USER'],
         password: process.env['SQL_PASSWORD'],
         database: process.env['SQL_DB_NAME'],
-        max: 10,
+        max: maxClients,
         idleTimeoutMillis: 15000,
         connectionTimeoutMillis: 15000,
         keepAlive: true,

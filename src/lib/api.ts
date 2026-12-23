@@ -76,7 +76,12 @@ export async function apiRequest<T = unknown>(
   }
 
   if (!resp.ok) {
-    const msg = typeof data.error === 'string' ? data.error : `Request failed (${resp.status})`;
+    const msg =
+      typeof data.error === 'string'
+        ? data.error
+        : resp.status === 404
+          ? 'Backend API route not found (404). Make sure the serverless API (/api) and database environment variables are deployed on your host.'
+          : `Request failed (${resp.status})`;
     throw new ApiError(msg, resp.status, data);
   }
   return data as T;

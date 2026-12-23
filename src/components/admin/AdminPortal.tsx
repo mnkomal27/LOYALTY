@@ -32,6 +32,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  ApiError,
   apiRequest,
   downloadAuthenticatedCsv,
   formatDate,
@@ -219,8 +220,11 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
         setInitialized(res.initialized);
         setLockedUntil(res.lockedUntil);
       })
-      .catch(() => {
-        // leave default
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setAuthError(err.message);
+        }
       })
       .finally(() => {
         if (active) setCheckingStatus(false);
