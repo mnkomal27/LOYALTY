@@ -1,0 +1,6 @@
+{
+  "name": "MNPROJECTS LOYALTY",
+  "description": "Smart digital loyalty cards, QR rewards, staff scanner, and multi-tenant customer management platform for Indian businesses.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
