@@ -377,7 +377,9 @@ export const adminSettings = pgTable('admin_settings', {
   adminBio: text('admin_bio').notNull().default(''),
   adminPhotoUrl: text('admin_photo_url'),
   adminContactNote: text('admin_contact_note').notNull().default(''),
-  adminPinHash: text('admin_pin_hash'), // scrypt salt:hash (never exposed to frontend)
+  adminPinHash: text('admin_pin_hash'), // legacy scrypt salt:hash (never exposed to frontend)
+  adminEmail: text('admin_email'), // normalized lowercase admin email (used for email/password login)
+  adminPasswordHash: text('admin_password_hash'), // scrypt salt:hash (never exposed to frontend)
   adminRecoveryHash: text('admin_recovery_hash'), // scrypt salt:hash for owner recovery
   pinUpdatedAt: timestamp('pin_updated_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

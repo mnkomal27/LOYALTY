@@ -111,14 +111,17 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
   const [initialized, setInitialized] = useState(true);
   const [lockedUntil, setLockedUntil] = useState<string | null>(null);
 
-  // Auth forms
-  const [pin, setPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
+  // Auth forms (Email & Password)
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [showRecover, setShowRecover] = useState(false);
   const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
-  const [newRecoveryPin, setNewRecoveryPin] = useState('');
+  const [newRecoveryEmail, setNewRecoveryEmail] = useState('');
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
   const [issuedRecoveryKey, setIssuedRecoveryKey] = useState<string | null>(null);
 
   // Dashboard state
@@ -200,8 +203,18 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [inquiries, setInquiries] = useState<Array<Record<string, unknown>>>([]);
 
-  const [changePinForm, setChangePinForm] = useState({ currentPin: '', newPin: '', confirm: '' });
-  const [changePinErrors, setChangePinErrors] = useState<{ currentPin?: string; newPin?: string; confirm?: string }>({});
+  const [changeCredsForm, setChangeCredsForm] = useState({
+    currentPassword: '',
+    newEmail: '',
+    newPassword: '',
+    confirm: '',
+  });
+  const [changeCredsErrors, setChangeCredsErrors] = useState<{
+    currentPassword?: string;
+    newEmail?: string;
+    newPassword?: string;
+    confirm?: string;
+  }>({});
   const [loadingTab, setLoadingTab] = useState(false);
   const [notice, setNotice] = useState<ToastNotice | null>(null);
 
@@ -381,14 +394,20 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
 
   const handleSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.length !== 6) {
+    const emailTrim = adminEmail.trim().toLowerCase();
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
       haptics.warning();
-      setAuthError('Enter exactly 6 digits for your Super Admin PIN.');
+      setAuthError('Enter a valid email address for the Super Admin account.');
       return;
     }
-    if (pin !== confirmPin) {
+    if (adminPassword.length < 8) {
       haptics.warning();
-      setAuthError('Confirmation PIN does not match. Re-enter the same 6 digits.');
+      setAuthError('Choose a password with at least 8 characters.');
+      return;
+    }
+    if (adminPassword !== confirmPassword) {
+      haptics.warning();
+      setAuthError('Password confirmation does not match.');
       return;
     }
     setAuthBusy(true);
@@ -396,14 +415,18 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
     try {
       const res = await apiRequest<{ token: string; recoveryKey: string }>('/api/admin/setup', {
         method: 'POST',
-        body: JSON.stringify({ pin, confirmPin }),
+        body: JSON.stringify({
+          email: emailTrim,
+          password: adminPassword,
+          confirmPassword,
+        }),
       });
       haptics.success();
       setAuthToken('admin', res.token);
       setIssuedRecoveryKey(res.recoveryKey);
       setInitialized(true);
-      setPin('');
-      setConfirmPin('');
+      setAdminPassword('');
+      setConfirmPassword('');
       setAuthed(true);
     } catch (err) {
       haptics.error();
@@ -415,9 +438,15 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.length !== 6) {
+    const emailTrim = adminEmail.trim().toLowerCase();
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
       haptics.warning();
-      setAuthError('Please enter all 6 digits of your security PIN.');
+      setAuthError('Enter a valid email address.');
+      return;
+    }
+    if (!adminPassword) {
+      haptics.warning();
+      setAuthError('Enter your password.');
       return;
     }
     setAuthBusy(true);
@@ -425,15 +454,15 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
     try {
       const res = await apiRequest<{ token: string }>('/api/admin/login', {
         method: 'POST',
-        body: JSON.stringify({ pin }),
+        body: JSON.stringify({ email: emailTrim, password: adminPassword }),
       });
       haptics.success();
       setAuthToken('admin', res.token);
-      setPin('');
+      setAdminPassword('');
       setAuthed(true);
     } catch (err) {
       haptics.error();
-      const message = err instanceof Error ? err.message : 'Incorrect security PIN.';
+      const message = err instanceof Error ? err.message : 'Incorrect email or password.';
       setAuthError(message);
     } finally {
       setAuthBusy(false);
@@ -442,19 +471,41 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
 
   const handleRecover = async (e: React.FormEvent) => {
     e.preventDefault();
+    const emailTrim = newRecoveryEmail.trim().toLowerCase();
+    if (!recoveryKeyInput.trim()) {
+      haptics.warning();
+      setAuthError('Enter your owner recovery key.');
+      return;
+    }
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      haptics.warning();
+      setAuthError('Enter a valid new email address.');
+      return;
+    }
+    if (newRecoveryPassword.length < 8) {
+      haptics.warning();
+      setAuthError('New password must be at least 8 characters.');
+      return;
+    }
     setAuthBusy(true);
     setAuthError('');
     try {
       const res = await apiRequest<{ nextRecoveryKey: string }>('/api/admin/recover', {
         method: 'POST',
-        body: JSON.stringify({ recoveryKey: recoveryKeyInput, newPin: newRecoveryPin }),
+        body: JSON.stringify({
+          recoveryKey: recoveryKeyInput.trim(),
+          newEmail: emailTrim,
+          newPassword: newRecoveryPassword,
+        }),
       });
       setIssuedRecoveryKey(res.nextRecoveryKey);
       setShowRecover(false);
+      setAdminEmail(emailTrim);
       setRecoveryKeyInput('');
-      setNewRecoveryPin('');
+      setNewRecoveryEmail('');
+      setNewRecoveryPassword('');
       setLockedUntil(null);
-      showNotice('ok', 'PIN recovered. Store your new recovery key safely and sign in.');
+      showNotice('ok', 'Admin credentials reset. Store your new recovery key safely and sign in.');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Recovery failed.');
     } finally {
@@ -748,45 +799,49 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
     }
   };
 
-  const handleChangePin = async (e: React.FormEvent) => {
+  const handleChangeCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
-    const errs: { currentPin?: string; newPin?: string; confirm?: string } = {};
-    if (changePinForm.currentPin.length !== 6) {
-      errs.currentPin = 'Enter your current 6-digit security PIN.';
+    const errs: { currentPassword?: string; newEmail?: string; newPassword?: string; confirm?: string } = {};
+    const emailTrim = changeCredsForm.newEmail.trim().toLowerCase();
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      errs.newEmail = 'Enter a valid email address.';
     }
-    if (changePinForm.newPin.length !== 6) {
-      errs.newPin = 'Choose a new 6-digit numeric PIN.';
-    } else if (changePinForm.newPin === changePinForm.currentPin) {
-      errs.newPin = 'Your new PIN should be different from the current PIN.';
+    if (changeCredsForm.newPassword.length < 8) {
+      errs.newPassword = 'New password must be at least 8 characters.';
     }
-    if (changePinForm.newPin !== changePinForm.confirm) {
-      errs.confirm = 'Confirmation does not match the new PIN above.';
+    if (changeCredsForm.newPassword !== changeCredsForm.confirm) {
+      errs.confirm = 'Confirmation does not match the new password above.';
     }
-    setChangePinErrors(errs);
+    setChangeCredsErrors(errs);
     if (Object.keys(errs).length > 0) {
       haptics.warning();
       return;
     }
     try {
-      const res = await apiRequest<{ recoveryKey: string }>('/api/admin/change-pin', {
-        method: 'POST',
-        body: JSON.stringify({
-          currentPin: changePinForm.currentPin,
-          newPin: changePinForm.newPin,
-        }),
-      }, 'admin');
+      const res = await apiRequest<{ recoveryKey: string }>(
+        '/api/admin/change-credentials',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            currentPassword: changeCredsForm.currentPassword || undefined,
+            newEmail: emailTrim,
+            newPassword: changeCredsForm.newPassword,
+          }),
+        },
+        'admin',
+      );
       haptics.success();
       setIssuedRecoveryKey(res.recoveryKey);
-      setChangePinForm({ currentPin: '', newPin: '', confirm: '' });
-      setChangePinErrors({});
-      showNotice('ok', 'Super Admin PIN updated.');
+      setChangeCredsForm({ currentPassword: '', newEmail: '', newPassword: '', confirm: '' });
+      setChangeCredsErrors({});
+      showNotice('ok', 'Super Admin email & password updated.');
     } catch (err) {
       haptics.error();
-      showNotice('err', err instanceof Error ? err.message : 'Unable to change PIN.');
+      showNotice('err', err instanceof Error ? err.message : 'Unable to update credentials.');
     }
   };
 
-  // Unauthenticated PIN gate
+  // Unauthenticated Email & Password gate
   if (!authed) {
     return (
       <div className="relative flex min-h-screen flex-col items-center justify-center px-5 py-12 text-white">
@@ -807,48 +862,72 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
             </div>
             <div>
               <h1 className="font-display text-lg font-bold text-white">Super Admin</h1>
-              <p className="text-xs text-zinc-400">6-digit security PIN</p>
+              <p className="text-xs text-zinc-400">Sign in with email and password</p>
             </div>
           </div>
 
           {checkingStatus ? (
             <div className="mt-7 space-y-3">
               <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
           ) : !initialized ? (
             <form noValidate onSubmit={handleSetup} className="mt-7 space-y-4">
               <div className="rounded-lg border border-white/10 bg-[#15161A] p-3.5 text-xs text-zinc-300">
-                First-time server setup: Choose the initial 6-digit Super Admin PIN (for example, your assigned initial PIN). This setup locks permanently after submission.
+                First-time setup: Create your Super Admin email and password. This setup locks permanently once saved.
               </div>
               <div>
-                <label className="mb-1.5 block text-xs text-zinc-400">Initial 6-Digit PIN</label>
+                <label className="mb-1.5 block text-xs text-zinc-400">Admin Email</label>
                 <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={pin}
+                  type="email"
+                  autoComplete="email"
+                  autoFocus
+                  value={adminEmail}
                   onChange={(e) => {
-                    setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setAdminEmail(e.target.value);
                     if (authError) setAuthError('');
                   }}
-                  placeholder="••••••"
-                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-4 py-3 text-center font-mono text-xl tracking-[0.5em] text-white transition-colors focus:border-white/50 focus:outline-none"
+                  placeholder="admin@example.com"
+                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-3 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-xs text-zinc-400">Confirm 6-Digit PIN</label>
+                <label className="mb-1.5 block text-xs text-zinc-400">Password</label>
+                <div className="relative">
+                  <input
+                    type={showAdminPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={adminPassword}
+                    onChange={(e) => {
+                      setAdminPassword(e.target.value);
+                      if (authError) setAuthError('');
+                    }}
+                    placeholder="Minimum 8 characters"
+                    className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-3 pr-10 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPassword((v) => !v)}
+                    aria-label={showAdminPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                  >
+                    {showAdminPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs text-zinc-400">Confirm Password</label>
                 <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={confirmPin}
+                  type={showAdminPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPassword}
                   onChange={(e) => {
-                    setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setConfirmPassword(e.target.value);
                     if (authError) setAuthError('');
                   }}
-                  placeholder="••••••"
-                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-4 py-3 text-center font-mono text-xl tracking-[0.5em] text-white transition-colors focus:border-white/50 focus:outline-none"
+                  placeholder="Re-enter password"
+                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-3 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
                 />
               </div>
               <FieldError message={authError} />
@@ -857,13 +936,13 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 disabled={authBusy}
                 className="btn-press w-full rounded-lg bg-white py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 disabled:opacity-40 cursor-pointer"
               >
-                {authBusy ? 'Provisioning...' : 'Initialize Super Admin PIN'}
+                {authBusy ? 'Creating Account...' : 'Set Up Super Admin Account'}
               </button>
             </form>
           ) : showRecover ? (
             <form noValidate onSubmit={handleRecover} className="mt-7 space-y-4">
               <p className="text-xs text-zinc-400">
-                Enter your owner recovery key to reset the 6-digit security PIN.
+                Enter your owner recovery key to set a new Super Admin email and password.
               </p>
               <div>
                 <label className="mb-1.5 block text-xs text-zinc-400">Owner Recovery Key</label>
@@ -879,18 +958,31 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-xs text-zinc-400">New 6-Digit PIN</label>
+                <label className="mb-1.5 block text-xs text-zinc-400">New Admin Email</label>
                 <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={newRecoveryPin}
+                  type="email"
+                  autoComplete="email"
+                  value={newRecoveryEmail}
                   onChange={(e) => {
-                    setNewRecoveryPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setNewRecoveryEmail(e.target.value);
                     if (authError) setAuthError('');
                   }}
-                  placeholder="••••••"
-                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-4 py-3 text-center font-mono text-xl tracking-[0.5em] text-white transition-colors focus:border-white/50 focus:outline-none"
+                  placeholder="admin@example.com"
+                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs text-zinc-400">New Password</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newRecoveryPassword}
+                  onChange={(e) => {
+                    setNewRecoveryPassword(e.target.value);
+                    if (authError) setAuthError('');
+                  }}
+                  placeholder="Minimum 8 characters"
+                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
                 />
               </div>
               <FieldError message={authError} />
@@ -899,7 +991,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 disabled={authBusy}
                 className="btn-press w-full rounded-lg bg-white py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 disabled:opacity-40 cursor-pointer"
               >
-                {authBusy ? 'Verifying...' : 'Reset PIN'}
+                {authBusy ? 'Verifying...' : 'Reset Credentials'}
               </button>
               <button
                 type="button"
@@ -921,20 +1013,43 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 </div>
               )}
               <div>
-                <label className="mb-2 block text-xs text-zinc-400">Enter 6-Digit Security PIN</label>
+                <label className="mb-1.5 block text-xs text-zinc-400">Email Address</label>
                 <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
+                  type="email"
+                  autoComplete="email"
                   autoFocus
-                  value={pin}
+                  value={adminEmail}
                   onChange={(e) => {
-                    setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setAdminEmail(e.target.value);
                     if (authError) setAuthError('');
                   }}
-                  placeholder="••••••"
-                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-4 py-3.5 text-center font-mono text-2xl tracking-[0.55em] text-white transition-colors focus:border-white/50 focus:outline-none"
+                  placeholder="admin@example.com"
+                  className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-3 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
                 />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs text-zinc-400">Password</label>
+                <div className="relative">
+                  <input
+                    type={showAdminPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={adminPassword}
+                    onChange={(e) => {
+                      setAdminPassword(e.target.value);
+                      if (authError) setAuthError('');
+                    }}
+                    placeholder="Enter your password"
+                    className="w-full rounded-lg border border-white/15 bg-[#16171B] px-3.5 py-3 pr-10 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/50 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPassword((v) => !v)}
+                    aria-label={showAdminPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                  >
+                    {showAdminPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
               <FieldError message={authError} />
               <button
@@ -942,7 +1057,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 disabled={authBusy}
                 className="btn-press w-full rounded-lg bg-white py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 disabled:opacity-40 cursor-pointer"
               >
-                {authBusy ? 'Verifying...' : 'Unlock Control Panel'}
+                {authBusy ? 'Signing In...' : 'Sign In'}
               </button>
               <button
                 type="button"
@@ -953,7 +1068,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 }}
                 className="w-full py-1.5 text-xs text-zinc-500 transition-colors hover:text-zinc-300 cursor-pointer"
               >
-                Owner recovery key reset
+                Reset with owner recovery key
               </button>
             </form>
           )}
@@ -971,7 +1086,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
     { id: 'seo', label: 'SEO & Analytics', icon: Globe },
     { id: 'audit', label: 'Audit Logs', icon: FileText },
     { id: 'inquiries', label: 'Inquiries', icon: Mail },
-    { id: 'security', label: 'Security & PIN', icon: KeyRound },
+    { id: 'security', label: 'Security', icon: KeyRound },
   ];
 
   return (
@@ -1956,68 +2071,83 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
             </div>
           )}
 
-          {/* SECURITY / CHANGE PIN */}
+          {/* SECURITY / UPDATE EMAIL & PASSWORD */}
           {tab === 'security' && (
             <form
               key="security"
               noValidate
-              onSubmit={handleChangePin}
+              onSubmit={handleChangeCredentials}
               className="max-w-md space-y-4 rounded-xl border border-white/10 bg-[#0C1322]/78 backdrop-blur-xl p-6 animate-fade-up"
             >
-              <h2 className="font-display text-xl font-bold text-white">Change Super Admin PIN</h2>
+              <h2 className="font-display text-xl font-bold text-white">Admin Email &amp; Password</h2>
               <p className="text-xs text-zinc-400">
-                Requires your current 6-digit PIN. A new owner recovery key will be generated and shown once.
+                Update your Super Admin login credentials stored in the database. If you sign in via Supabase Auth or environment variables, update them there instead.
               </p>
               <label className="block text-xs">
-                <span className="text-zinc-400">Current 6-Digit PIN</span>
+                <span className="text-zinc-400">Current Password</span>
                 <input
                   type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={changePinForm.currentPin}
+                  autoComplete="current-password"
+                  value={changeCredsForm.currentPassword}
                   onChange={(e) => {
-                    setChangePinForm({ ...changePinForm, currentPin: e.target.value.replace(/\D/g, '').slice(0, 6) });
-                    if (changePinErrors.currentPin) setChangePinErrors((c) => ({ ...c, currentPin: undefined }));
+                    setChangeCredsForm({ ...changeCredsForm, currentPassword: e.target.value });
+                    if (changeCredsErrors.currentPassword) setChangeCredsErrors((c) => ({ ...c, currentPassword: undefined }));
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 font-mono text-white transition-colors focus:border-white/40 focus:outline-none"
+                  placeholder="Required if already set in database"
+                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/40 focus:outline-none"
                 />
-                <FieldError message={changePinErrors.currentPin} />
+                <FieldError message={changeCredsErrors.currentPassword} />
               </label>
               <label className="block text-xs">
-                <span className="text-zinc-400">New 6-Digit PIN</span>
+                <span className="text-zinc-400">New Admin Email</span>
                 <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={changePinForm.newPin}
+                  type="email"
+                  autoComplete="email"
+                  value={changeCredsForm.newEmail}
                   onChange={(e) => {
-                    setChangePinForm({ ...changePinForm, newPin: e.target.value.replace(/\D/g, '').slice(0, 6) });
-                    if (changePinErrors.newPin) setChangePinErrors((c) => ({ ...c, newPin: undefined }));
+                    setChangeCredsForm({ ...changeCredsForm, newEmail: e.target.value });
+                    if (changeCredsErrors.newEmail) setChangeCredsErrors((c) => ({ ...c, newEmail: undefined }));
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 font-mono text-white transition-colors focus:border-white/40 focus:outline-none"
+                  placeholder="admin@example.com"
+                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/40 focus:outline-none"
                 />
-                <FieldError message={changePinErrors.newPin} />
+                <FieldError message={changeCredsErrors.newEmail} />
               </label>
               <label className="block text-xs">
-                <span className="text-zinc-400">Confirm New PIN</span>
+                <span className="text-zinc-400">New Password</span>
                 <input
                   type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={changePinForm.confirm}
+                  autoComplete="new-password"
+                  value={changeCredsForm.newPassword}
                   onChange={(e) => {
-                    setChangePinForm({ ...changePinForm, confirm: e.target.value.replace(/\D/g, '').slice(0, 6) });
-                    if (changePinErrors.confirm) setChangePinErrors((c) => ({ ...c, confirm: undefined }));
+                    setChangeCredsForm({ ...changeCredsForm, newPassword: e.target.value });
+                    if (changeCredsErrors.newPassword) setChangeCredsErrors((c) => ({ ...c, newPassword: undefined }));
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 font-mono text-white transition-colors focus:border-white/40 focus:outline-none"
+                  placeholder="Minimum 8 characters"
+                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/40 focus:outline-none"
                 />
-                <FieldError message={changePinErrors.confirm} />
+                <FieldError message={changeCredsErrors.newPassword} />
+              </label>
+              <label className="block text-xs">
+                <span className="text-zinc-400">Confirm New Password</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={changeCredsForm.confirm}
+                  onChange={(e) => {
+                    setChangeCredsForm({ ...changeCredsForm, confirm: e.target.value });
+                    if (changeCredsErrors.confirm) setChangeCredsErrors((c) => ({ ...c, confirm: undefined }));
+                  }}
+                  placeholder="Re-enter new password"
+                  className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#16171B] px-3 py-2.5 text-sm text-white placeholder:text-zinc-600 transition-colors focus:border-white/40 focus:outline-none"
+                />
+                <FieldError message={changeCredsErrors.confirm} />
               </label>
               <button
                 type="submit"
                 className="btn-press w-full rounded-lg bg-white py-2.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 cursor-pointer"
               >
-                Update Security PIN
+                Update Email &amp; Password
               </button>
             </form>
           )}

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './src/server/app.ts';
 import { injectSeoIntoHtml } from './src/server/routes/seo.ts';
 
@@ -17,6 +16,7 @@ async function startServer() {
 
   const isProd = process.env['NODE_ENV'] === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'custom',

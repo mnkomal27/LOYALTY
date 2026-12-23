@@ -259,11 +259,15 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   admin_photo_url text,
   admin_contact_note text NOT NULL DEFAULT '',
   admin_pin_hash text,
+  admin_email text,
+  admin_password_hash text,
   admin_recovery_hash text,
   pin_updated_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE public.admin_settings ADD COLUMN IF NOT EXISTS admin_email text;
+ALTER TABLE public.admin_settings ADD COLUMN IF NOT EXISTS admin_password_hash text;
 
 -- 14. audit_logs
 CREATE TABLE IF NOT EXISTS public.audit_logs (

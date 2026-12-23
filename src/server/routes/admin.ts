@@ -48,26 +48,124 @@ import {
 
 export const adminRouter = Router();
 
-// GET /api/admin/status — check whether PIN is provisioned and whether IP is locked
+function sha256Equal(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function getEnvAdminCredentials(): { email: string; password: string } | null {
+  const email = (process.env['SUPER_ADMIN_EMAIL'] ?? '').trim().toLowerCase();
+  const password = process.env['SUPER_ADMIN_PASSWORD'] ?? '';
+  if (email && password.length >= 6) {
+    return { email, password };
+  }
+  return null;
+}
+
+function getSupabaseAuthConfig(): { url: string; apiKey: string } | null {
+  const rawUrl = (process.env['SUPABASE_URL'] ?? '').trim().replace(/\/+$/, '');
+  const apiKey = (
+    process.env['SUPABASE_PUBLISHABLE_KEY'] ??
+    process.env['SUPABASE_ANON_KEY'] ??
+    ''
+  ).trim();
+  if (!rawUrl || !apiKey) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return null;
+    if (!host.endsWith('.supabase.co') && !host.endsWith('.supabase.in')) return null;
+    return { url: `${parsed.protocol}//${parsed.host}`, apiKey };
+  } catch {
+    return null;
+  }
+}
+
+async function verifyViaSupabaseAuth(
+  email: string,
+  password: string,
+  allowedEmail: string | null,
+): Promise<{ ok: boolean; reason?: string; displayName?: string }> {
+  const cfg = getSupabaseAuthConfig();
+  if (!cfg) return { ok: false };
+
+  try {
+    const resp = await fetch(`${cfg.url}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.apiKey,
+      },
+      body: JSON.stringify({ email, password }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!resp.ok) {
+      return { ok: false };
+    }
+
+    const data = (await resp.json()) as {
+      user?: {
+        email?: string;
+        app_metadata?: { role?: string };
+        user_metadata?: { full_name?: string; name?: string };
+      };
+    };
+
+    const userEmail = (data.user?.email ?? '').trim().toLowerCase();
+    if (!userEmail) return { ok: false };
+
+    const isRoleSuperAdmin = data.user?.app_metadata?.role === 'super_admin';
+    const matchesAllowedEmail = Boolean(allowedEmail && sha256Equal(userEmail, allowedEmail));
+
+    if (!isRoleSuperAdmin && !matchesAllowedEmail) {
+      return {
+        ok: false,
+        reason: 'This account is not authorized as Super Admin.',
+      };
+    }
+
+    const displayName =
+      data.user?.user_metadata?.full_name ||
+      data.user?.user_metadata?.name ||
+      'MNPROJECTS Super Admin';
+    return { ok: true, displayName };
+  } catch (err) {
+    console.error('Supabase Auth verification error:', err);
+    return { ok: false };
+  }
+}
+
+// GET /api/admin/status — check whether email/password credentials are configured & lockout status
 adminRouter.get('/admin/status', async (req, res) => {
   try {
     await ensurePlatformSeeded();
     const [settings] = await db
       .select({
-        adminPinHash: adminSettings.adminPinHash,
+        adminEmail: adminSettings.adminEmail,
+        adminPasswordHash: adminSettings.adminPasswordHash,
         pinUpdatedAt: adminSettings.pinUpdatedAt,
       })
       .from(adminSettings)
       .where(eq(adminSettings.id, 'global'))
       .limit(1);
 
-    const rateKey = `admin_pin:${getClientIp(req)}`;
+    const envCreds = getEnvAdminCredentials();
+    const supabaseCfg = getSupabaseAuthConfig();
+    const hasDbCreds = Boolean(settings?.adminEmail && settings?.adminPasswordHash);
+    const initialized = Boolean(envCreds || hasDbCreds || supabaseCfg);
+
+    const rateKey = `admin_login:${getClientIp(req)}`;
     const limit = await checkRateLimit(rateKey);
 
     res.json({
-      initialized: Boolean(settings?.adminPinHash),
+      initialized,
+      envManaged: Boolean(envCreds),
+      supabaseEnabled: Boolean(supabaseCfg),
       lockedUntil: limit.lockedUntil ? limit.lockedUntil.toISOString() : null,
-      pinUpdatedAt: settings?.pinUpdatedAt ?? null,
+      updatedAt: settings?.pinUpdatedAt ?? null,
     });
   } catch (err) {
     console.error('Admin status error:', err);
@@ -75,42 +173,54 @@ adminRouter.get('/admin/status', async (req, res) => {
   }
 });
 
-// POST /api/admin/setup — one-time atomic first-run PIN setup (locks permanently once claimed)
+// POST /api/admin/setup — one-time atomic first-run Email & Password setup (locks permanently once claimed)
 const setupSchema = z.object({
-  pin: z.string().regex(/^\d{6}$/, 'PIN must be exactly 6 digits.'),
-  confirmPin: z.string().regex(/^\d{6}$/, 'Confirm PIN must be exactly 6 digits.'),
+  email: z.string().trim().email('Enter a valid email address.').max(160),
+  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+  confirmPassword: z.string().min(8, 'Confirm your password.').max(128),
 });
 
 adminRouter.post('/admin/setup', async (req, res) => {
   try {
     await ensurePlatformSeeded();
-    const parsed = setupSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid 6-digit numeric PIN.' });
-      return;
-    }
-    if (parsed.data.pin !== parsed.data.confirmPin) {
-      res.status(400).json({ error: 'PIN confirmation does not match.' });
+    if (getEnvAdminCredentials()) {
+      res.status(409).json({
+        error: 'Super Admin credentials are managed via server environment variables.',
+      });
       return;
     }
 
+    const parsed = setupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Enter a valid email and password (minimum 8 characters).',
+      });
+      return;
+    }
+    if (parsed.data.password !== parsed.data.confirmPassword) {
+      res.status(400).json({ error: 'Password confirmation does not match.' });
+      return;
+    }
+
+    const normalizedEmail = parsed.data.email.toLowerCase();
     const recoveryKey = `MNP-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
 
     const claimed = await db.transaction(async (tx) => {
       const rows = await tx
-        .select({ adminPinHash: adminSettings.adminPinHash })
+        .select({ adminPasswordHash: adminSettings.adminPasswordHash })
         .from(adminSettings)
         .where(eq(adminSettings.id, 'global'))
         .limit(1);
 
-      if (rows[0]?.adminPinHash) {
+      if (rows[0]?.adminPasswordHash) {
         return false;
       }
 
       await tx
         .update(adminSettings)
         .set({
-          adminPinHash: hashSecret(parsed.data.pin),
+          adminEmail: normalizedEmail,
+          adminPasswordHash: hashSecret(parsed.data.password),
           adminRecoveryHash: hashSecret(recoveryKey),
           pinUpdatedAt: new Date(),
           updatedAt: new Date(),
@@ -122,14 +232,14 @@ adminRouter.post('/admin/setup', async (req, res) => {
 
     if (!claimed) {
       res.status(409).json({
-        error: 'Super Admin PIN is already configured. Please use the PIN login screen.',
+        error: 'Super Admin credentials are already configured. Please sign in.',
       });
       return;
     }
 
     const session = await createSession({
       role: 'super_admin',
-      displayName: 'MNPROJECTS Super Admin',
+      displayName: normalizedEmail,
       ttlHours: 12,
     });
 
@@ -137,7 +247,7 @@ adminRouter.post('/admin/setup', async (req, res) => {
       actorType: 'super_admin',
       actorId: 'global-admin',
       actorName: 'Super Admin',
-      action: 'ADMIN_PIN_PROVISIONED',
+      action: 'ADMIN_CREDENTIALS_PROVISIONED',
       entityType: 'admin_settings',
       entityId: 'global',
       ipAddress: getClientIp(req),
@@ -152,13 +262,14 @@ adminRouter.post('/admin/setup', async (req, res) => {
     });
   } catch (err) {
     console.error('Admin setup error:', err);
-    res.status(500).json({ error: 'Failed to provision Super Admin PIN.' });
+    res.status(500).json({ error: 'Failed to provision Super Admin credentials.' });
   }
 });
 
-// POST /api/admin/login — 6-digit PIN verification with persistent rate limiting & lockout
+// POST /api/admin/login — Email & Password verification (env override, Supabase Auth, or scrypt DB hash)
 const loginSchema = z.object({
-  pin: z.string().regex(/^\d{6}$/, 'Enter your 6-digit security PIN.'),
+  email: z.string().trim().email('Enter a valid email address.').max(160),
+  password: z.string().min(1, 'Enter your password.').max(128),
 });
 
 adminRouter.post('/admin/login', async (req, res) => {
@@ -166,12 +277,14 @@ adminRouter.post('/admin/login', async (req, res) => {
     await ensurePlatformSeeded();
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid 6-digit security PIN.' });
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Enter a valid email address and password.',
+      });
       return;
     }
 
     const ip = getClientIp(req);
-    const rateKey = `admin_pin:${ip}`;
+    const rateKey = `admin_login:${ip}`;
     const limit = await checkRateLimit(rateKey);
     if (!limit.allowed) {
       res.status(429).json({
@@ -181,22 +294,67 @@ adminRouter.post('/admin/login', async (req, res) => {
       return;
     }
 
+    const inputEmail = parsed.data.email.toLowerCase();
+    const inputPassword = parsed.data.password;
+
     const [settings] = await db
-      .select({ adminPinHash: adminSettings.adminPinHash })
+      .select({
+        adminEmail: adminSettings.adminEmail,
+        adminPasswordHash: adminSettings.adminPasswordHash,
+      })
       .from(adminSettings)
       .where(eq(adminSettings.id, 'global'))
       .limit(1);
 
-    if (!settings?.adminPinHash) {
+    const envCreds = getEnvAdminCredentials();
+    const supabaseCfg = getSupabaseAuthConfig();
+    const hasDbCreds = Boolean(settings?.adminEmail && settings?.adminPasswordHash);
+
+    if (!envCreds && !hasDbCreds && !supabaseCfg) {
       res.status(409).json({
-        error: 'Super Admin PIN has not been initialized yet.',
+        error: 'Super Admin credentials have not been set up yet.',
         requiresSetup: true,
       });
       return;
     }
 
-    const ok = verifySecret(parsed.data.pin, settings.adminPinHash);
-    if (!ok) {
+    let authenticated = false;
+    let displayName = inputEmail;
+    let authDeniedReason: string | undefined;
+
+    // 1. Server environment override (SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD)
+    if (envCreds) {
+      const emailOk = sha256Equal(inputEmail, envCreds.email);
+      const passOk = sha256Equal(inputPassword, envCreds.password);
+      if (emailOk && passOk) {
+        authenticated = true;
+        displayName = envCreds.email;
+      }
+    }
+
+    // 2. Supabase Auth (if SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY are configured)
+    if (!authenticated && supabaseCfg) {
+      const allowedEmail = envCreds?.email || settings?.adminEmail?.trim().toLowerCase() || null;
+      const sb = await verifyViaSupabaseAuth(inputEmail, inputPassword, allowedEmail);
+      if (sb.ok) {
+        authenticated = true;
+        displayName = sb.displayName || inputEmail;
+      } else if (sb.reason) {
+        authDeniedReason = sb.reason;
+      }
+    }
+
+    // 3. Database-stored scrypt credentials (admin_settings) — only if env override is not active
+    if (!authenticated && !envCreds && hasDbCreds && settings?.adminEmail && settings?.adminPasswordHash) {
+      const emailOk = sha256Equal(inputEmail, settings.adminEmail.trim().toLowerCase());
+      const passOk = verifySecret(inputPassword, settings.adminPasswordHash);
+      if (emailOk && passOk) {
+        authenticated = true;
+        displayName = settings.adminEmail.trim().toLowerCase();
+      }
+    }
+
+    if (!authenticated) {
       const fail = await recordFailedAttempt(rateKey, 5, 15);
       await writeAuditLog({
         actorType: 'system',
@@ -209,9 +367,11 @@ adminRouter.post('/admin/login', async (req, res) => {
         ipAddress: ip,
       });
       res.status(401).json({
-        error: fail.lockedUntil
-          ? 'Too many incorrect PIN attempts. Login locked for 15 minutes.'
-          : `Incorrect security PIN. ${fail.remaining} attempts remaining.`,
+        error:
+          authDeniedReason ??
+          (fail.lockedUntil
+            ? 'Too many incorrect attempts. Login locked for 15 minutes.'
+            : `Incorrect email or password. ${fail.remaining} attempts remaining.`),
         lockedUntil: fail.lockedUntil?.toISOString() ?? null,
       });
       return;
@@ -220,7 +380,7 @@ adminRouter.post('/admin/login', async (req, res) => {
     await clearRateLimit(rateKey);
     const session = await createSession({
       role: 'super_admin',
-      displayName: 'MNPROJECTS Super Admin',
+      displayName,
       ttlHours: 12,
     });
 
@@ -239,17 +399,19 @@ adminRouter.post('/admin/login', async (req, res) => {
       token: session.token,
       expiresAt: session.expiresAt,
       role: 'super_admin',
+      email: inputEmail,
     });
   } catch (err) {
     console.error('Admin login error:', err);
-    res.status(500).json({ error: 'Unable to verify security PIN.' });
+    res.status(500).json({ error: 'Unable to sign in right now. Please retry.' });
   }
 });
 
-// POST /api/admin/recover — owner-controlled recovery key reset
+// POST /api/admin/recover — owner-controlled recovery key reset for email & password
 const recoverSchema = z.object({
   recoveryKey: z.string().trim().min(8).max(128),
-  newPin: z.string().regex(/^\d{6}$/, 'New PIN must be 6 digits.'),
+  newEmail: z.string().trim().email('Enter a valid email address.').max(160),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
 });
 
 adminRouter.post('/admin/recover', async (req, res) => {
@@ -257,7 +419,9 @@ adminRouter.post('/admin/recover', async (req, res) => {
     await ensurePlatformSeeded();
     const parsed = recoverSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Provide a valid recovery key and new 6-digit PIN.' });
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Provide a valid recovery key, email, and password.',
+      });
       return;
     }
 
@@ -280,9 +444,7 @@ adminRouter.post('/admin/recover', async (req, res) => {
 
     const envRecovery = (process.env['ADMIN_RECOVERY_KEY'] ?? '').trim();
     const envMatches =
-      envRecovery.length >= 8 &&
-      envRecovery.length === parsed.data.recoveryKey.length &&
-      crypto.timingSafeEqual(Buffer.from(envRecovery), Buffer.from(parsed.data.recoveryKey));
+      envRecovery.length >= 8 && sha256Equal(envRecovery, parsed.data.recoveryKey);
 
     const hashMatches = settings?.adminRecoveryHash
       ? verifySecret(parsed.data.recoveryKey, settings.adminRecoveryHash)
@@ -304,13 +466,14 @@ adminRouter.post('/admin/recover', async (req, res) => {
     }
 
     await clearRateLimit(rateKey);
-    await clearRateLimit(`admin_pin:${ip}`);
+    await clearRateLimit(`admin_login:${ip}`);
 
     const nextRecoveryKey = `MNP-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
     await db
       .update(adminSettings)
       .set({
-        adminPinHash: hashSecret(parsed.data.newPin),
+        adminEmail: parsed.data.newEmail.toLowerCase(),
+        adminPasswordHash: hashSecret(parsed.data.newPassword),
         adminRecoveryHash: hashSecret(nextRecoveryKey),
         pinUpdatedAt: new Date(),
         updatedAt: new Date(),
@@ -321,7 +484,7 @@ adminRouter.post('/admin/recover', async (req, res) => {
       actorType: 'super_admin',
       actorId: 'global-admin',
       actorName: 'Super Admin',
-      action: 'ADMIN_PIN_RECOVERED',
+      action: 'ADMIN_CREDENTIALS_RECOVERED',
       entityType: 'admin_settings',
       entityId: 'global',
       ipAddress: ip,
@@ -330,7 +493,7 @@ adminRouter.post('/admin/recover', async (req, res) => {
     res.json({
       success: true,
       nextRecoveryKey,
-      message: 'Super Admin PIN updated. Store the new recovery key offline.',
+      message: 'Super Admin credentials updated. Store the new recovery key offline.',
     });
   } catch (err) {
     console.error('Admin recovery error:', err);
@@ -341,36 +504,50 @@ adminRouter.post('/admin/recover', async (req, res) => {
 // All routes below require authenticated super_admin session
 adminRouter.use('/admin', requireRole('super_admin'));
 
-// POST /api/admin/change-pin
-const changePinSchema = z.object({
-  currentPin: z.string().regex(/^\d{6}$/),
-  newPin: z.string().regex(/^\d{6}$/),
+// POST /api/admin/change-credentials — update stored Super Admin email & password
+const changeCredsSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password.').max(128).optional(),
+  newEmail: z.string().trim().email('Enter a valid email address.').max(160),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
 });
 
-adminRouter.post('/admin/change-pin', async (req: AuthedRequest, res) => {
+adminRouter.post('/admin/change-credentials', async (req: AuthedRequest, res) => {
   try {
-    const parsed = changePinSchema.safeParse(req.body);
+    if (getEnvAdminCredentials()) {
+      res.status(409).json({
+        error: 'Credentials are currently managed via SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD environment variables.',
+      });
+      return;
+    }
+
+    const parsed = changeCredsSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Both current and new PINs must be 6 digits.' });
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Provide a valid email and new password (min 8 characters).',
+      });
       return;
     }
 
     const [settings] = await db
-      .select({ adminPinHash: adminSettings.adminPinHash })
+      .select({ adminPasswordHash: adminSettings.adminPasswordHash })
       .from(adminSettings)
       .where(eq(adminSettings.id, 'global'))
       .limit(1);
 
-    if (!settings?.adminPinHash || !verifySecret(parsed.data.currentPin, settings.adminPinHash)) {
-      res.status(401).json({ error: 'Current security PIN is incorrect.' });
-      return;
+    // Require current password verification when a DB password hash already exists
+    if (settings?.adminPasswordHash) {
+      if (!parsed.data.currentPassword || !verifySecret(parsed.data.currentPassword, settings.adminPasswordHash)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
     }
 
     const nextRecoveryKey = `MNP-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
     await db
       .update(adminSettings)
       .set({
-        adminPinHash: hashSecret(parsed.data.newPin),
+        adminEmail: parsed.data.newEmail.toLowerCase(),
+        adminPasswordHash: hashSecret(parsed.data.newPassword),
         adminRecoveryHash: hashSecret(nextRecoveryKey),
         pinUpdatedAt: new Date(),
         updatedAt: new Date(),
@@ -381,7 +558,7 @@ adminRouter.post('/admin/change-pin', async (req: AuthedRequest, res) => {
       actorType: 'super_admin',
       actorId: 'global-admin',
       actorName: 'Super Admin',
-      action: 'ADMIN_PIN_CHANGED',
+      action: 'ADMIN_CREDENTIALS_CHANGED',
       entityType: 'admin_settings',
       entityId: 'global',
       ipAddress: getClientIp(req),
@@ -389,8 +566,8 @@ adminRouter.post('/admin/change-pin', async (req: AuthedRequest, res) => {
 
     res.json({ success: true, recoveryKey: nextRecoveryKey });
   } catch (err) {
-    console.error('Change PIN error:', err);
-    res.status(500).json({ error: 'Failed to update security PIN.' });
+    console.error('Change admin credentials error:', err);
+    res.status(500).json({ error: 'Failed to update admin credentials.' });
   }
 });
 
