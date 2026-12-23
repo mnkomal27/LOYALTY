@@ -29,6 +29,7 @@ import {
   verifySecret,
   type AuthedRequest,
 } from '../../middleware/auth.ts';
+import { adminAuth } from '../../lib/firebase-admin.ts';
 import { ensurePlatformSeeded } from '../seed.ts';
 import { invalidatePublicConfigCache, invalidatePublicPlansCache } from './public.ts';
 import { invalidateSeoCache } from './seo.ts';
@@ -123,7 +124,9 @@ async function verifyViaSupabaseAuth(
     if (!isRoleSuperAdmin && !matchesAllowedEmail) {
       return {
         ok: false,
-        reason: 'This account is not authorized as Super Admin.',
+        reason: allowedEmail
+          ? 'This account is not authorized as Super Admin.'
+          : 'No Super Admin email is configured yet. Set SUPER_ADMIN_EMAIL in your server environment or admin_email in admin_settings.',
       };
     }
 
@@ -236,6 +239,8 @@ adminRouter.post('/admin/setup', async (req, res) => {
       });
       return;
     }
+
+    await clearRateLimit(`admin_login:${getClientIp(req)}`);
 
     const session = await createSession({
       role: 'super_admin',
@@ -404,6 +409,122 @@ adminRouter.post('/admin/login', async (req, res) => {
   } catch (err) {
     console.error('Admin login error:', err);
     res.status(500).json({ error: 'Unable to sign in right now. Please retry.' });
+  }
+});
+
+// POST /api/admin/google-login — Google Sign-In verified via Firebase Admin SDK
+const googleLoginSchema = z.object({
+  idToken: z.string().min(20, 'Missing Google sign-in token.').max(4096),
+});
+
+adminRouter.post('/admin/google-login', async (req, res) => {
+  try {
+    await ensurePlatformSeeded();
+    const parsed = googleLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Missing or invalid Google sign-in token.' });
+      return;
+    }
+
+    const ip = getClientIp(req);
+    const rateKey = `admin_login:${ip}`;
+    const limit = await checkRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.status(429).json({
+        error: 'Super Admin login is temporarily locked due to repeated failed attempts.',
+        lockedUntil: limit.lockedUntil?.toISOString() ?? null,
+      });
+      return;
+    }
+
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(parsed.data.idToken);
+    } catch (verifyErr) {
+      console.error('Google ID token verify failed:', verifyErr instanceof Error ? verifyErr.message : verifyErr);
+      await recordFailedAttempt(rateKey, 5, 15);
+      await writeAuditLog({
+        actorType: 'system',
+        actorId: 'unknown',
+        actorName: 'Unauthenticated Client',
+        action: 'ADMIN_GOOGLE_LOGIN_FAILED',
+        entityType: 'admin_settings',
+        entityId: 'global',
+        ipAddress: ip,
+      });
+      res.status(401).json({ error: 'Google sign-in could not be verified. Please try again.' });
+      return;
+    }
+
+    const googleEmail = (decoded.email ?? '').trim().toLowerCase();
+    if (!googleEmail || decoded.email_verified !== true) {
+      res.status(403).json({ error: 'A verified Google email address is required for Super Admin access.' });
+      return;
+    }
+
+    const [settings] = await db
+      .select({ adminEmail: adminSettings.adminEmail })
+      .from(adminSettings)
+      .where(eq(adminSettings.id, 'global'))
+      .limit(1);
+
+    const envEmail = (process.env['SUPER_ADMIN_EMAIL'] ?? '').trim().toLowerCase();
+    const dbEmail = (settings?.adminEmail ?? '').trim().toLowerCase();
+    const hasCustomClaim = decoded['role'] === 'super_admin';
+
+    const emailAllowed =
+      hasCustomClaim ||
+      Boolean(envEmail && sha256Equal(googleEmail, envEmail)) ||
+      Boolean(dbEmail && sha256Equal(googleEmail, dbEmail));
+
+    if (!emailAllowed) {
+      const fail = await recordFailedAttempt(rateKey, 5, 15);
+      await writeAuditLog({
+        actorType: 'system',
+        actorId: decoded.uid,
+        actorName: googleEmail,
+        action: 'ADMIN_GOOGLE_LOGIN_DENIED',
+        entityType: 'admin_settings',
+        entityId: 'global',
+        metadata: { remainingAttempts: fail.remaining },
+        ipAddress: ip,
+      });
+      res.status(403).json({
+        error:
+          envEmail || dbEmail
+            ? `This Google account (${googleEmail}) is not authorized for Super Admin access.`
+            : 'No Super Admin email is configured yet. Set SUPER_ADMIN_EMAIL in your server environment or admin_email in admin_settings.',
+      });
+      return;
+    }
+
+    await clearRateLimit(rateKey);
+    const session = await createSession({
+      role: 'super_admin',
+      displayName: googleEmail,
+      ttlHours: 12,
+    });
+
+    await writeAuditLog({
+      actorType: 'super_admin',
+      actorId: decoded.uid,
+      actorName: googleEmail,
+      action: 'ADMIN_GOOGLE_LOGIN_SUCCESS',
+      entityType: 'admin_settings',
+      entityId: 'global',
+      ipAddress: ip,
+    });
+
+    res.json({
+      success: true,
+      token: session.token,
+      expiresAt: session.expiresAt,
+      role: 'super_admin',
+      email: googleEmail,
+    });
+  } catch (err) {
+    console.error('Admin Google login error:', err);
+    res.status(500).json({ error: 'Unable to complete Google sign-in right now. Please retry.' });
   }
 });
 

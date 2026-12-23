@@ -31,6 +31,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import {
   ApiError,
   apiRequest,
@@ -41,6 +42,7 @@ import {
   getAuthToken,
   setAuthToken,
 } from '../../lib/api';
+import { auth } from '../../lib/firebase';
 import { haptics } from '../../lib/haptics';
 import { buildJoinWalletUrl } from '../../lib/walletUrl';
 import { AnimatedBackdrop } from '../ui/AnimatedBackdrop';
@@ -118,6 +120,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
   const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [showRecover, setShowRecover] = useState(false);
   const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
   const [newRecoveryEmail, setNewRecoveryEmail] = useState('');
@@ -462,10 +465,55 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
       setAuthed(true);
     } catch (err) {
       haptics.error();
-      const message = err instanceof Error ? err.message : 'Incorrect email or password.';
-      setAuthError(message);
+      if (err instanceof ApiError && err.status === 409 && err.data?.requiresSetup === true) {
+        setInitialized(false);
+        setAuthError('Please create your Super Admin email and password first, or sign in with Google.');
+      } else {
+        const message = err instanceof Error ? err.message : 'Incorrect email or password.';
+        setAuthError(message);
+      }
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setGoogleBusy(true);
+    setAuthError('');
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, provider);
+      const idToken = await cred.user.getIdToken();
+      const res = await apiRequest<{ token: string; email?: string }>('/api/admin/google-login', {
+        method: 'POST',
+        body: JSON.stringify({ idToken }),
+      });
+      haptics.success();
+      setAuthToken('admin', res.token);
+      setAdminPassword('');
+      setAuthed(true);
+    } catch (err) {
+      await signOut(auth).catch(() => {});
+      haptics.error();
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Google sign-in was cancelled.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Popup was blocked by your browser. Allow popups for this site and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This domain is not yet authorized for Google sign-in. Add it in Firebase Console → Authentication → Settings → Authorized domains, or sign in with email and password.',
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Google sign-in is not enabled yet in Firebase Authentication. Enable the Google provider or sign in with email and password.',
+        );
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
+      }
+    } finally {
+      setGoogleBusy(false);
     }
   };
 
@@ -519,6 +567,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
     } catch {
       // ignore
     }
+    await signOut(auth).catch(() => {});
     setAuthToken('admin', null);
     setAuthed(false);
   };
@@ -862,7 +911,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
             </div>
             <div>
               <h1 className="font-display text-lg font-bold text-white">Super Admin</h1>
-              <p className="text-xs text-zinc-400">Sign in with email and password</p>
+              <p className="text-xs text-zinc-400">Sign in with Google or email &amp; password</p>
             </div>
           </div>
 
@@ -873,10 +922,44 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
               <Skeleton className="h-10 w-full" />
             </div>
           ) : !initialized ? (
-            <form noValidate onSubmit={handleSetup} className="mt-7 space-y-4">
-              <div className="rounded-lg border border-white/10 bg-[#15161A] p-3.5 text-xs text-zinc-300">
-                First-time setup: Create your Super Admin email and password. This setup locks permanently once saved.
+            <div className="mt-7 space-y-4">
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={googleBusy || authBusy}
+                className="btn-press flex w-full items-center justify-center gap-2.5 rounded-lg border border-white/15 bg-[#16171B] py-3 text-sm font-semibold text-white transition-colors hover:border-white/30 hover:bg-[#1E2027] disabled:opacity-50 cursor-pointer"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.4c-.2 1.2-1.4 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M2.2 12c0 1.6.4 3.1 1.1 4.4l3.3-2.6c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8L3.3 7.6C2.6 8.9 2.2 10.4 2.2 12z"
+                  />
+                  <path
+                    fill="#4A90E2"
+                    d="M12 21.8c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 1-3.3 1-2.5 0-4.7-1.7-5.5-4l-3.3 2.6c1.6 3.1 4.8 5.2 8.8 5.2z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M12 6.2c1.4 0 2.7.5 3.6 1.4l2.7-2.7C16.8 3.1 14.6 2.2 12 2.2c-4 0-7.2 2.1-8.8 5.2l3.3 2.6c.8-2.3 3-3.8 5.5-3.8z"
+                  />
+                </svg>
+                {googleBusy ? 'Connecting Google...' : 'Continue with Google'}
+              </button>
+
+              <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-500">
+                <span className="h-px flex-1 bg-white/10" />
+                <span>or set up email &amp; password</span>
+                <span className="h-px flex-1 bg-white/10" />
               </div>
+
+              <form noValidate onSubmit={handleSetup} className="space-y-4">
+                <div className="rounded-lg border border-white/10 bg-[#15161A] p-3.5 text-xs text-zinc-300">
+                  First-time setup: Create your Super Admin email and password. This setup locks permanently once saved.
+                </div>
               <div>
                 <label className="mb-1.5 block text-xs text-zinc-400">Admin Email</label>
                 <input
@@ -933,12 +1016,13 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
               <FieldError message={authError} />
               <button
                 type="submit"
-                disabled={authBusy}
+                disabled={authBusy || googleBusy}
                 className="btn-press w-full rounded-lg bg-white py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 disabled:opacity-40 cursor-pointer"
               >
                 {authBusy ? 'Creating Account...' : 'Set Up Super Admin Account'}
               </button>
-            </form>
+              </form>
+            </div>
           ) : showRecover ? (
             <form noValidate onSubmit={handleRecover} className="mt-7 space-y-4">
               <p className="text-xs text-zinc-400">
@@ -1006,12 +1090,46 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
               </button>
             </form>
           ) : (
-            <form noValidate onSubmit={handleLogin} className="mt-7 space-y-4">
+            <div className="mt-7 space-y-4">
               {lockedUntil && (
                 <div className="rounded-lg border border-red-900/60 bg-red-950/30 p-3 text-xs text-red-200">
                   Login temporarily locked until {formatDateTime(lockedUntil)}.
                 </div>
               )}
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={googleBusy || authBusy}
+                className="btn-press flex w-full items-center justify-center gap-2.5 rounded-lg border border-white/15 bg-[#16171B] py-3 text-sm font-semibold text-white transition-colors hover:border-white/30 hover:bg-[#1E2027] disabled:opacity-50 cursor-pointer"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.4c-.2 1.2-1.4 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M2.2 12c0 1.6.4 3.1 1.1 4.4l3.3-2.6c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8L3.3 7.6C2.6 8.9 2.2 10.4 2.2 12z"
+                  />
+                  <path
+                    fill="#4A90E2"
+                    d="M12 21.8c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 1-3.3 1-2.5 0-4.7-1.7-5.5-4l-3.3 2.6c1.6 3.1 4.8 5.2 8.8 5.2z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M12 6.2c1.4 0 2.7.5 3.6 1.4l2.7-2.7C16.8 3.1 14.6 2.2 12 2.2c-4 0-7.2 2.1-8.8 5.2l3.3 2.6c.8-2.3 3-3.8 5.5-3.8z"
+                  />
+                </svg>
+                {googleBusy ? 'Connecting Google...' : 'Continue with Google'}
+              </button>
+
+              <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-500">
+                <span className="h-px flex-1 bg-white/10" />
+                <span>or sign in with email</span>
+                <span className="h-px flex-1 bg-white/10" />
+              </div>
+
+              <form noValidate onSubmit={handleLogin} className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs text-zinc-400">Email Address</label>
                 <input
@@ -1054,7 +1172,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
               <FieldError message={authError} />
               <button
                 type="submit"
-                disabled={authBusy}
+                disabled={authBusy || googleBusy}
                 className="btn-press w-full rounded-lg bg-white py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 disabled:opacity-40 cursor-pointer"
               >
                 {authBusy ? 'Signing In...' : 'Sign In'}
@@ -1070,7 +1188,8 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
               >
                 Reset with owner recovery key
               </button>
-            </form>
+              </form>
+            </div>
           )}
         </div>
       </div>
