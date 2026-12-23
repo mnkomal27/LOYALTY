@@ -614,7 +614,10 @@ export function LandingPage({
                 strokeWidth={1.75}
               />
               <input
-                type="search"
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
                 value={searchQuery}
                 onFocus={() => {
                   if (searchQuery.trim().length >= 3) setSearchDropdownOpen(true);
