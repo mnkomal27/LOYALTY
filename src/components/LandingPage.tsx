@@ -27,6 +27,7 @@ import { apiRequest } from '../lib/api';
 import { haptics } from '../lib/haptics';
 import { buildJoinWalletUrl } from '../lib/walletUrl';
 import { FieldError, ScrollReveal, SpringSheet } from './ui/MotionPrimitives';
+import { ErrorBoundary } from './ui/ErrorBoundary';
 import type {
   PlatformConfig,
   PortalView,
@@ -39,6 +40,7 @@ interface LandingPageProps {
   config: PlatformConfig | null;
   plans: SubscriptionPlan[];
   offers: PromoOffer[];
+  seoHomeAlt?: string;
   initialPlanInterest?: string;
   scrollTarget?: string | null;
   onScrollTargetHandled?: () => void;
@@ -223,6 +225,7 @@ export function LandingPage({
   config,
   plans,
   offers,
+  seoHomeAlt,
   initialPlanInterest = 'starter',
   scrollTarget,
   onScrollTargetHandled,
@@ -486,9 +489,13 @@ export function LandingPage({
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2 font-display text-lg font-bold tracking-[0.04em] text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2.5 font-display text-lg font-bold tracking-[0.04em] text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-br from-emerald-400 via-sky-400 to-amber-300 shadow-[0_0_12px_rgba(16,185,129,0.75)]" />
+            <img
+              src="/assets/aistudio/logo_mn_0dae1ba5.jpeg"
+              alt={`${brandName} logo`}
+              className="h-9 w-9 rounded-lg border border-sky-400/30 bg-black object-contain p-0.5 shadow-[0_0_16px_rgba(56,189,248,0.28)]"
+            />
             {brandName}
           </button>
 
@@ -602,12 +609,8 @@ export function LandingPage({
 
       {/* Top Customer Store Search Bar — type 3+ letters to find cafés, restaurants, salons & stores */}
       <div className="relative z-30 border-b border-slate-300/12 bg-[#070B14]/88 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-5 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-8">
-          <p className="text-xs font-medium text-slate-300 shrink-0">
-            <span className="text-emerald-300 font-semibold">Customers:</span> Search your store or scan QR to open your loyalty wallet
-          </p>
-
-          <div className="flex w-full items-center gap-2 sm:max-w-xl">
+        <div className="mx-auto flex max-w-4xl flex-col items-stretch justify-center gap-2 px-5 py-3 sm:flex-row sm:items-center sm:gap-3 lg:px-8">
+          <div className="flex w-full items-center gap-2.5">
             <div ref={searchContainerRef} className="relative flex-1">
               <Search
                 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -735,6 +738,7 @@ export function LandingPage({
           <img
             src="/src/assets/images/bg_3d_glass_waves_1798006043135.jpg"
             alt=""
+            decoding="async"
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover opacity-[0.38]"
           />
@@ -793,7 +797,7 @@ export function LandingPage({
             </div>
 
             {/* Direct team portal links */}
-            <div className="mt-10 space-y-2.5 border-t border-slate-300/12 pt-6 text-xs">
+            <div className="mt-10 border-t border-slate-300/12 pt-6 text-xs">
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-slate-400">
                 <span>Team Portals:</span>
                 <button
@@ -820,15 +824,28 @@ export function LandingPage({
                   Super Admin
                 </button>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Customers never log into this site — scanning a store’s generated QR opens their
-                standalone mobile wallet directly.
-              </p>
             </div>
           </div>
 
           <div className="lg:col-span-6">
-            <LoyaltyCardScene />
+            <ErrorBoundary
+              fallback={
+                <div className="mx-auto max-w-md py-6">
+                  <DigitalLoyaltyCard
+                    businessName={brandName}
+                    customerName="Member Preview"
+                    programName="Signature Loyalty Pass"
+                    currentStamps={8}
+                    stampsRequired={9}
+                    rewardTitle="Buy 9, get the 10th free"
+                    customerCode="CST-849201"
+                    cardTheme="emerald"
+                  />
+                </div>
+              }
+            >
+              <LoyaltyCardScene />
+            </ErrorBoundary>
           </div>
         </div>
       </section>
@@ -839,6 +856,8 @@ export function LandingPage({
           <img
             src="/src/assets/images/bg_ambient_cafe_1798006041767.jpg"
             alt=""
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover opacity-[0.20]"
           />
@@ -882,7 +901,9 @@ export function LandingPage({
               <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#070B14]">
                 <img
                   src="/src/assets/images/how_it_works_visual_1798008046128.jpg"
-                  alt="Four-step visual poster showing issuing a PIN-protected loyalty card, opening a private QR wallet, scanning stamps at the counter, and unlocking rewards"
+                  alt={seoHomeAlt || 'Four-step visual poster showing issuing a PIN-protected loyalty card, opening a private QR wallet, scanning stamps at the counter, and unlocking rewards'}
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover"
                   referrerPolicy="no-referrer"
                 />
@@ -928,6 +949,8 @@ export function LandingPage({
                   <img
                     src="/src/assets/images/card_showcase_collection_1798005426154.jpg"
                     alt="Collection of metallic emerald, sapphire, and rose-gold digital loyalty cards with embedded QR plates"
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setShowcaseImgFailed(true)}
                     className="h-full w-full object-cover"
                     referrerPolicy="no-referrer"
@@ -1042,6 +1065,8 @@ export function LandingPage({
                         <img
                           src={step.image}
                           alt={step.title}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition-transform duration-500 hover:scale-[1.03]"
                           referrerPolicy="no-referrer"
                         />
@@ -1197,6 +1222,8 @@ export function LandingPage({
           <img
             src="/src/assets/images/bg_ambient_boutique_1798006045309.jpg"
             alt=""
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover opacity-[0.18]"
           />
@@ -1232,6 +1259,8 @@ export function LandingPage({
                     <img
                       src={sol.image}
                       alt={sol.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                       referrerPolicy="no-referrer"
                     />
@@ -1513,8 +1542,12 @@ export function LandingPage({
 
           <div className="flex flex-col justify-between gap-6 border-t border-white/8 pt-7 sm:flex-row sm:items-end">
             <div>
-              <p className="flex items-center gap-2 font-display text-lg font-bold tracking-[0.04em] text-white">
-                <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-br from-emerald-400 via-sky-400 to-amber-300" />
+              <p className="flex items-center gap-2.5 font-display text-lg font-bold tracking-[0.04em] text-white">
+                <img
+                  src="/assets/aistudio/logo_mn_0dae1ba5.jpeg"
+                  alt={`${brandName} logo`}
+                  className="h-10 w-10 rounded-lg border border-sky-400/30 bg-black object-contain p-0.5 shadow-[0_0_16px_rgba(56,189,248,0.24)]"
+                />
                 {brandName}
               </p>
               <p className="mt-1 text-xs text-slate-400">

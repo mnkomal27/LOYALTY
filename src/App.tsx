@@ -1,12 +1,33 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { LandingPage } from './components/LandingPage';
-import { AdminPortal } from './components/admin/AdminPortal';
-import { BusinessPortal } from './components/business/BusinessPortal';
-import { StaffPortal } from './components/staff/StaffPortal';
-import { StandaloneWalletSite } from './components/wallet/StandaloneWalletSite';
+import { SeoManager } from './components/seo/SeoManager';
 import { apiRequest } from './lib/api';
 import { parseStandaloneWalletRoute } from './lib/walletUrl';
-import type { PlatformConfig, PortalView, PromoOffer, SubscriptionPlan } from './types';
+import type { PlatformConfig, PortalView, PromoOffer, PublicSeoPayload, SubscriptionPlan } from './types';
+
+const AdminPortal = lazy(() =>
+  import('./components/admin/AdminPortal').then((m) => ({ default: m.AdminPortal })),
+);
+const BusinessPortal = lazy(() =>
+  import('./components/business/BusinessPortal').then((m) => ({ default: m.BusinessPortal })),
+);
+const StaffPortal = lazy(() =>
+  import('./components/staff/StaffPortal').then((m) => ({ default: m.StaffPortal })),
+);
+const StandaloneWalletSite = lazy(() =>
+  import('./components/wallet/StandaloneWalletSite').then((m) => ({ default: m.StandaloneWalletSite })),
+);
+
+function PortalLoadingFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#070B14] text-slate-300">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-400/30 border-t-emerald-400" />
+        <p className="text-xs font-medium tracking-wide text-slate-400">Loading portal…</p>
+      </div>
+    </div>
+  );
+}
 
 interface RouteState {
   view: PortalView;
@@ -38,18 +59,22 @@ export default function App() {
   const [config, setConfig] = useState<PlatformConfig | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [offers, setOffers] = useState<PromoOffer[]>([]);
+  const [seo, setSeo] = useState<PublicSeoPayload | null>(null);
 
   const loadPublic = useCallback(async () => {
     try {
-      const [cfgRes, planRes] = await Promise.all([
-        apiRequest<{ config: PlatformConfig | null }>('/api/public/config'),
-        apiRequest<{ plans: SubscriptionPlan[]; offers: PromoOffer[] }>('/api/public/plans'),
-      ]);
-      if (cfgRes.config) setConfig(cfgRes.config);
-      setPlans(planRes.plans);
-      setOffers(planRes.offers);
+      const data = await apiRequest<{
+        config: PlatformConfig | null;
+        plans: SubscriptionPlan[];
+        offers: PromoOffer[];
+        seo: PublicSeoPayload | null;
+      }>('/api/public/bootstrap');
+      if (data.config) setConfig(data.config);
+      if (Array.isArray(data.plans)) setPlans(data.plans);
+      if (Array.isArray(data.offers)) setOffers(data.offers);
+      if (data.seo) setSeo(data.seo);
     } catch {
-      // keep clean empty state if server is warming up
+      // keep clean empty state if server is warming up or rate limited
     }
   }, []);
 
@@ -94,29 +119,40 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
+  const homeSeoAlt = seo?.pages?.find((p) => p.pageKey === 'home')?.defaultImageAlt;
+
+  let activeScreen = (
+    <LandingPage
+      config={config}
+      plans={plans}
+      offers={offers}
+      seoHomeAlt={homeSeoAlt}
+      initialPlanInterest={selectedPlan}
+      scrollTarget={scrollTarget}
+      onScrollTargetHandled={() => setScrollTarget(null)}
+      onNavigate={navigate}
+    />
+  );
+
   // Standalone external Customer Wallet site (opened by scanning generated QR codes)
   if (route.view === 'wallet' && route.walletMode && route.walletToken) {
-    return (
+    activeScreen = (
       <StandaloneWalletSite
         mode={route.walletMode}
         token={route.walletToken}
         walletBaseUrl={config?.walletBaseUrl}
       />
     );
-  }
-
-  if (route.view === 'admin') {
-    return (
+  } else if (route.view === 'admin') {
+    activeScreen = (
       <AdminPortal
         walletBaseUrl={config?.walletBaseUrl}
         onNavigate={navigate}
         onConfigUpdated={() => void loadPublic()}
       />
     );
-  }
-
-  if (route.view === 'business') {
-    return (
+  } else if (route.view === 'business') {
+    activeScreen = (
       <BusinessPortal
         walletBaseUrl={config?.walletBaseUrl}
         contactPhone={config?.contactPhone}
@@ -124,21 +160,14 @@ export default function App() {
         onNavigate={navigate}
       />
     );
-  }
-
-  if (route.view === 'staff') {
-    return <StaffPortal onNavigate={navigate} />;
+  } else if (route.view === 'staff') {
+    activeScreen = <StaffPortal onNavigate={navigate} />;
   }
 
   return (
-    <LandingPage
-      config={config}
-      plans={plans}
-      offers={offers}
-      initialPlanInterest={selectedPlan}
-      scrollTarget={scrollTarget}
-      onScrollTargetHandled={() => setScrollTarget(null)}
-      onNavigate={navigate}
-    />
+    <>
+      <SeoManager view={route.view} seo={seo} />
+      <Suspense fallback={<PortalLoadingFallback />}>{activeScreen}</Suspense>
+    </>
   );
 }

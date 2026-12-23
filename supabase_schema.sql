@@ -433,3 +433,49 @@ ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.admin_settings (id)
 VALUES ('global')
 ON CONFLICT (id) DO NOTHING;
+
+-- 21. seo_settings (global technical SEO & GA4 config)
+CREATE TABLE IF NOT EXISTS public.seo_settings (
+  id text PRIMARY KEY DEFAULT 'global',
+  site_url text NOT NULL DEFAULT '',
+  organization_name text NOT NULL DEFAULT 'MNPROJECTS',
+  default_og_image text,
+  google_site_verification text NOT NULL DEFAULT '',
+  ga4_measurement_id text NOT NULL DEFAULT '',
+  require_cookie_consent boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- 22. seo_pages (per-page SEO metadata and indexing rules)
+CREATE TABLE IF NOT EXISTS public.seo_pages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  page_key text NOT NULL UNIQUE,
+  path text NOT NULL,
+  label text NOT NULL,
+  title text NOT NULL,
+  meta_description text NOT NULL,
+  keywords text NOT NULL DEFAULT '',
+  canonical_url text NOT NULL DEFAULT '',
+  og_image text,
+  default_image_alt text NOT NULL DEFAULT '',
+  is_indexable boolean NOT NULL DEFAULT false,
+  is_system_private boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.seo_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seo_pages ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO public.seo_settings (id, organization_name, default_og_image, require_cookie_consent)
+VALUES ('global', 'MNPROJECTS', '/assets/aistudio/logo_mn_0dae1ba5.jpeg', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.seo_pages (page_key, path, label, title, meta_description, keywords, canonical_url, og_image, default_image_alt, is_indexable, is_system_private)
+VALUES
+  ('home', '/', 'Home Page (Public)', 'MNPROJECTS LOYALTY — Digital Loyalty Cards & QR Rewards', 'Smart digital loyalty cards, QR stamp rewards, staff scanner, and customer management built for cafés, restaurants, salons, and retail stores in India.', 'digital loyalty cards, QR rewards India, stamp card app, cafe loyalty program, customer retention SaaS, MNPROJECTS LOYALTY', '', '/assets/aistudio/logo_mn_0dae1ba5.jpeg', 'MNPROJECTS LOYALTY metallic digital stamp cards, QR rewards workflow, and customer wallet', true, false),
+  ('business', '/#/business', 'Business Owner Portal (Private)', 'Business Portal — MNPROJECTS LOYALTY', 'Private business owner dashboard for managing loyalty programs, customers, staff access, QR codes, and reports.', '', '', NULL, 'Business Owner Dashboard', false, true),
+  ('staff', '/#/staff', 'Staff QR Scanner (Private)', 'Staff QR Scanner — MNPROJECTS LOYALTY', 'Private counter scanner for issuing digital loyalty cards, awarding stamps, and redeeming customer rewards.', '', '', NULL, 'Staff QR Scanner', false, true),
+  ('admin', '/#/admin', 'Super Admin Control Panel (Private)', 'Super Admin — MNPROJECTS LOYALTY', 'Private platform administration portal for MNPROJECTS LOYALTY.', '', '', NULL, 'Super Admin Portal', false, true),
+  ('wallet', '/wallet', 'Customer QR Wallet (Private)', 'My Loyalty Wallet — MNPROJECTS LOYALTY', 'PIN-protected personal digital loyalty wallet showing only your stamps and unlocked rewards.', '', '', NULL, 'Personal Digital Loyalty Wallet', false, true)
+ON CONFLICT (page_key) DO NOTHING;
+

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq, gt, ilike, inArray, isNull, asc, or } from 'drizzle-orm';
+import { and, desc, eq, gt, ilike, inArray, isNull, asc, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import {
@@ -29,6 +29,7 @@ import {
   type AuthedRequest,
 } from '../../middleware/auth.ts';
 import { ensurePlatformSeeded } from '../seed.ts';
+import { loadSeoBundle } from './seo.ts';
 import {
   checkRateLimit,
   clearRateLimit,
@@ -47,41 +48,127 @@ import {
 
 export const publicRouter = Router();
 
+const PUBLIC_CACHE_TTL_MS = 30_000;
+let configCache: { data: Record<string, unknown>; expiresAt: number } | null = null;
+let plansCache: { data: { plans: unknown[]; offers: unknown[] }; expiresAt: number } | null = null;
+
+export function invalidatePublicConfigCache(): void {
+  configCache = null;
+}
+
+export function invalidatePublicPlansCache(): void {
+  plansCache = null;
+}
+
+async function getCachedConfig() {
+  const now = Date.now();
+  if (configCache && configCache.expiresAt > now) {
+    return configCache.data;
+  }
+  await ensurePlatformSeeded();
+  const rows = await db
+    .select({
+      platformName: adminSettings.platformName,
+      brandName: adminSettings.brandName,
+      heroHeadline: adminSettings.heroHeadline,
+      heroSubtitle: adminSettings.heroSubtitle,
+      promoBannerText: adminSettings.promoBannerText,
+      logoUrl: adminSettings.logoUrl,
+      contactPhone: adminSettings.contactPhone,
+      contactAddress: adminSettings.contactAddress,
+      supportHours: adminSettings.supportHours,
+      defaultMaxStampsPerScan: adminSettings.defaultMaxStampsPerScan,
+      adminDisplayName: adminSettings.adminDisplayName,
+      adminTitle: adminSettings.adminTitle,
+      adminBio: adminSettings.adminBio,
+      adminPhotoUrl: adminSettings.adminPhotoUrl,
+      adminContactNote: adminSettings.adminContactNote,
+    })
+    .from(adminSettings)
+    .where(eq(adminSettings.id, 'global'))
+    .limit(1);
+
+  const configuredWalletUrl = (process.env['CUSTOMER_WALLET_URL'] ?? '').trim().replace(/\/+$/, '');
+  const payload = {
+    config: rows[0]
+      ? {
+          ...rows[0],
+          walletBaseUrl: configuredWalletUrl || '',
+        }
+      : null,
+  };
+  configCache = { data: payload, expiresAt: now + PUBLIC_CACHE_TTL_MS };
+  return payload;
+}
+
+async function getCachedPlans() {
+  const now = Date.now();
+  if (plansCache && plansCache.expiresAt > now) {
+    return plansCache.data;
+  }
+  await ensurePlatformSeeded();
+  const [plans, offers] = await Promise.all([
+    db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.isActive, true))
+      .orderBy(asc(subscriptionPlans.sortOrder)),
+    db
+      .select({
+        id: promotionalOffers.id,
+        code: promotionalOffers.code,
+        title: promotionalOffers.title,
+        discountPercent: promotionalOffers.discountPercent,
+        appliesToPlan: promotionalOffers.appliesToPlan,
+        validUntil: promotionalOffers.validUntil,
+      })
+      .from(promotionalOffers)
+      .where(eq(promotionalOffers.isActive, true)),
+  ]);
+
+  const payload = { plans, offers };
+  plansCache = { data: payload, expiresAt: now + PUBLIC_CACHE_TTL_MS };
+  return payload;
+}
+
+// GET /api/public/bootstrap — single cached startup call (config + plans + offers + seo)
+publicRouter.get('/public/bootstrap', async (_req, res) => {
+  try {
+    const [cfgPayload, plansPayload, seoBundle] = await Promise.all([
+      getCachedConfig(),
+      getCachedPlans(),
+      loadSeoBundle().catch(() => null),
+    ]);
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({
+      config: cfgPayload.config ?? null,
+      plans: plansPayload.plans,
+      offers: plansPayload.offers,
+      seo: seoBundle ? { settings: seoBundle.settings, pages: seoBundle.pages } : null,
+    });
+  } catch (err) {
+    console.error('Public bootstrap error:', err);
+    res.status(500).json({ error: 'Failed to load site data.' });
+  }
+});
+
+// GET /api/health — fast server and DB connectivity check
+publicRouter.get('/health', async (_req, res) => {
+  try {
+    await db.execute(sql`SELECT 1`);
+    res.json({ ok: true, database: 'connected' });
+  } catch (err) {
+    console.error('Health check DB error:', err);
+    res.status(503).json({ ok: false, database: 'unavailable' });
+  }
+});
+
 // GET /api/public/config
 publicRouter.get('/public/config', async (_req, res) => {
   try {
-    await ensurePlatformSeeded();
-    const rows = await db
-      .select({
-        platformName: adminSettings.platformName,
-        brandName: adminSettings.brandName,
-        heroHeadline: adminSettings.heroHeadline,
-        heroSubtitle: adminSettings.heroSubtitle,
-        promoBannerText: adminSettings.promoBannerText,
-        logoUrl: adminSettings.logoUrl,
-        contactPhone: adminSettings.contactPhone,
-        contactAddress: adminSettings.contactAddress,
-        supportHours: adminSettings.supportHours,
-        defaultMaxStampsPerScan: adminSettings.defaultMaxStampsPerScan,
-        adminDisplayName: adminSettings.adminDisplayName,
-        adminTitle: adminSettings.adminTitle,
-        adminBio: adminSettings.adminBio,
-        adminPhotoUrl: adminSettings.adminPhotoUrl,
-        adminContactNote: adminSettings.adminContactNote,
-      })
-      .from(adminSettings)
-      .where(eq(adminSettings.id, 'global'))
-      .limit(1);
-
-    const configuredWalletUrl = (process.env['CUSTOMER_WALLET_URL'] ?? '').trim().replace(/\/+$/, '');
-    res.json({
-      config: rows[0]
-        ? {
-            ...rows[0],
-            walletBaseUrl: configuredWalletUrl || '',
-          }
-        : null,
-    });
+    const payload = await getCachedConfig();
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json(payload);
   } catch (err) {
     console.error('Public config error:', err);
     res.status(500).json({ error: 'Failed to load platform configuration.' });
@@ -168,26 +255,9 @@ publicRouter.get('/public/search', async (req, res) => {
 // GET /api/public/plans
 publicRouter.get('/public/plans', async (_req, res) => {
   try {
-    await ensurePlatformSeeded();
-    const plans = await db
-      .select()
-      .from(subscriptionPlans)
-      .where(eq(subscriptionPlans.isActive, true))
-      .orderBy(asc(subscriptionPlans.sortOrder));
-
-    const offers = await db
-      .select({
-        id: promotionalOffers.id,
-        code: promotionalOffers.code,
-        title: promotionalOffers.title,
-        discountPercent: promotionalOffers.discountPercent,
-        appliesToPlan: promotionalOffers.appliesToPlan,
-        validUntil: promotionalOffers.validUntil,
-      })
-      .from(promotionalOffers)
-      .where(eq(promotionalOffers.isActive, true));
-
-    res.json({ plans, offers });
+    const payload = await getCachedPlans();
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json(payload);
   } catch (err) {
     console.error('Public plans error:', err);
     res.status(500).json({ error: 'Failed to load subscription plans.' });

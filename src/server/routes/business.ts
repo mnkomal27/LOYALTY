@@ -131,17 +131,22 @@ businessRouter.get('/business/dashboard', async (req: AuthedRequest, res) => {
 
 // Profile
 businessRouter.get('/business/profile', async (req: AuthedRequest, res) => {
-  const [biz] = await db
-    .select()
-    .from(businesses)
-    .where(eq(businesses.id, req.session!.businessId!))
-    .limit(1);
-  if (!biz) {
-    res.status(404).json({ error: 'Business not found.' });
-    return;
+  try {
+    const [biz] = await db
+      .select()
+      .from(businesses)
+      .where(eq(businesses.id, req.session!.businessId!))
+      .limit(1);
+    if (!biz) {
+      res.status(404).json({ error: 'Business not found.' });
+      return;
+    }
+    const { loginPasswordHash: _pw, ...safeBiz } = biz;
+    res.json({ business: { ...safeBiz, hasLoginPassword: Boolean(_pw) } });
+  } catch (err) {
+    console.error('Business profile fetch error:', err);
+    res.status(500).json({ error: 'Failed to load business profile.' });
   }
-  const { loginPasswordHash: _pw, ...safeBiz } = biz;
-  res.json({ business: { ...safeBiz, hasLoginPassword: Boolean(_pw) } });
 });
 
 const profilePatchSchema = z.object({
@@ -492,12 +497,17 @@ businessRouter.post('/business/customers', async (req: AuthedRequest, res) => {
 
 // Loyalty programs
 businessRouter.get('/business/programs', async (req: AuthedRequest, res) => {
-  const rows = await db
-    .select()
-    .from(loyaltyPrograms)
-    .where(eq(loyaltyPrograms.businessId, req.session!.businessId!))
-    .orderBy(desc(loyaltyPrograms.isDefault), desc(loyaltyPrograms.createdAt));
-  res.json({ programs: rows });
+  try {
+    const rows = await db
+      .select()
+      .from(loyaltyPrograms)
+      .where(eq(loyaltyPrograms.businessId, req.session!.businessId!))
+      .orderBy(desc(loyaltyPrograms.isDefault), desc(loyaltyPrograms.createdAt));
+    res.json({ programs: rows });
+  } catch (err) {
+    console.error('Business programs fetch error:', err);
+    res.status(500).json({ error: 'Failed to load loyalty programs.' });
+  }
 });
 
 const programSchema = z.object({
@@ -612,23 +622,28 @@ businessRouter.delete('/business/programs/:id', async (req: AuthedRequest, res) 
 
 // Staff management
 businessRouter.get('/business/staff', async (req: AuthedRequest, res) => {
-  const rows = await db
-    .select({
-      id: businessMembers.id,
-      staffName: businessMembers.staffName,
-      staffCode: businessMembers.staffCode,
-      phone: businessMembers.phone,
-      role: businessMembers.role,
-      permissions: businessMembers.permissions,
-      isActive: businessMembers.isActive,
-      lastActiveAt: businessMembers.lastActiveAt,
-      createdAt: businessMembers.createdAt,
-    })
-    .from(businessMembers)
-    .where(eq(businessMembers.businessId, req.session!.businessId!))
-    .orderBy(asc(businessMembers.createdAt));
+  try {
+    const rows = await db
+      .select({
+        id: businessMembers.id,
+        staffName: businessMembers.staffName,
+        staffCode: businessMembers.staffCode,
+        phone: businessMembers.phone,
+        role: businessMembers.role,
+        permissions: businessMembers.permissions,
+        isActive: businessMembers.isActive,
+        lastActiveAt: businessMembers.lastActiveAt,
+        createdAt: businessMembers.createdAt,
+      })
+      .from(businessMembers)
+      .where(eq(businessMembers.businessId, req.session!.businessId!))
+      .orderBy(asc(businessMembers.createdAt));
 
-  res.json({ staff: rows });
+    res.json({ staff: rows });
+  } catch (err) {
+    console.error('Business staff fetch error:', err);
+    res.status(500).json({ error: 'Failed to load staff members.' });
+  }
 });
 
 const createStaffSchema = z.object({
@@ -777,70 +792,86 @@ businessRouter.patch('/business/staff/:id', async (req: AuthedRequest, res) => {
 
 // Transactions
 businessRouter.get('/business/transactions', async (req: AuthedRequest, res) => {
-  const bizId = req.session!.businessId!;
-  const stamps = await db
-    .select({
-      id: stampTransactions.id,
-      referenceCode: stampTransactions.referenceCode,
-      stampsDelta: stampTransactions.stampsDelta,
-      purchaseAmountInr: stampTransactions.purchaseAmountInr,
-      billReference: stampTransactions.billReference,
-      issuedByName: stampTransactions.issuedByName,
-      suspiciousFlag: stampTransactions.suspiciousFlag,
-      createdAt: stampTransactions.createdAt,
-      customerName: customers.fullName,
-    })
-    .from(stampTransactions)
-    .innerJoin(customers, eq(stampTransactions.customerId, customers.id))
-    .where(eq(stampTransactions.businessId, bizId))
-    .orderBy(desc(stampTransactions.createdAt))
-    .limit(100);
+  try {
+    const bizId = req.session!.businessId!;
+    const [stamps, redemptions] = await Promise.all([
+      db
+        .select({
+          id: stampTransactions.id,
+          referenceCode: stampTransactions.referenceCode,
+          stampsDelta: stampTransactions.stampsDelta,
+          purchaseAmountInr: stampTransactions.purchaseAmountInr,
+          billReference: stampTransactions.billReference,
+          issuedByName: stampTransactions.issuedByName,
+          suspiciousFlag: stampTransactions.suspiciousFlag,
+          createdAt: stampTransactions.createdAt,
+          customerName: customers.fullName,
+        })
+        .from(stampTransactions)
+        .innerJoin(customers, eq(stampTransactions.customerId, customers.id))
+        .where(eq(stampTransactions.businessId, bizId))
+        .orderBy(desc(stampTransactions.createdAt))
+        .limit(100),
+      db
+        .select({
+          id: rewardRedemptions.id,
+          referenceCode: rewardRedemptions.referenceCode,
+          rewardTitle: rewardRedemptions.rewardTitle,
+          redeemedByName: rewardRedemptions.redeemedByName,
+          createdAt: rewardRedemptions.createdAt,
+          customerName: customers.fullName,
+        })
+        .from(rewardRedemptions)
+        .innerJoin(customers, eq(rewardRedemptions.customerId, customers.id))
+        .where(eq(rewardRedemptions.businessId, bizId))
+        .orderBy(desc(rewardRedemptions.createdAt))
+        .limit(100),
+    ]);
 
-  const redemptions = await db
-    .select({
-      id: rewardRedemptions.id,
-      referenceCode: rewardRedemptions.referenceCode,
-      rewardTitle: rewardRedemptions.rewardTitle,
-      redeemedByName: rewardRedemptions.redeemedByName,
-      createdAt: rewardRedemptions.createdAt,
-      customerName: customers.fullName,
-    })
-    .from(rewardRedemptions)
-    .innerJoin(customers, eq(rewardRedemptions.customerId, customers.id))
-    .where(eq(rewardRedemptions.businessId, bizId))
-    .orderBy(desc(rewardRedemptions.createdAt))
-    .limit(100);
-
-  res.json({ stamps, redemptions });
+    res.json({ stamps, redemptions });
+  } catch (err) {
+    console.error('Business transactions fetch error:', err);
+    res.status(500).json({ error: 'Failed to load transactions.' });
+  }
 });
 
 // Notifications
 businessRouter.get('/business/notifications', async (req: AuthedRequest, res) => {
-  const rows = await db
-    .select()
-    .from(notifications)
-    .where(
-      and(
-        eq(notifications.businessId, req.session!.businessId!),
-        eq(notifications.recipientRole, 'business_owner'),
-      ),
-    )
-    .orderBy(desc(notifications.createdAt))
-    .limit(30);
-  res.json({ notifications: rows });
+  try {
+    const rows = await db
+      .select()
+      .from(notifications)
+      .where(
+        and(
+          eq(notifications.businessId, req.session!.businessId!),
+          eq(notifications.recipientRole, 'business_owner'),
+        ),
+      )
+      .orderBy(desc(notifications.createdAt))
+      .limit(30);
+    res.json({ notifications: rows });
+  } catch (err) {
+    console.error('Business notifications fetch error:', err);
+    res.status(500).json({ error: 'Failed to load notifications.' });
+  }
 });
 
 businessRouter.post('/business/notifications/read', async (req: AuthedRequest, res) => {
-  await db
-    .update(notifications)
-    .set({ isRead: true })
-    .where(
-      and(
-        eq(notifications.businessId, req.session!.businessId!),
-        eq(notifications.recipientRole, 'business_owner'),
-      ),
-    );
-  res.json({ success: true });
+  try {
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(
+        and(
+          eq(notifications.businessId, req.session!.businessId!),
+          eq(notifications.recipientRole, 'business_owner'),
+        ),
+      );
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Business notifications read error:', err);
+    res.status(500).json({ error: 'Failed to mark notifications as read.' });
+  }
 });
 
 // CSV Exports

@@ -43,7 +43,30 @@ export async function apiRequest<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const resp = await fetch(url, { ...options, headers });
+  const timeoutController = options.signal ? null : new AbortController();
+  const timeoutId = timeoutController
+    ? window.setTimeout(() => timeoutController.abort(), 20_000)
+    : null;
+
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      ...options,
+      headers,
+      signal: options.signal ?? timeoutController?.signal,
+    });
+  } catch (err) {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    throw new ApiError(
+      isAbort
+        ? 'The server took too long to respond. Please try again.'
+        : 'Unable to reach the server. Check your internet connection and retry.',
+      isAbort ? 408 : 0,
+    );
+  }
+  if (timeoutId !== null) window.clearTimeout(timeoutId);
+
   const text = await resp.text();
   let data: Record<string, unknown> = {};
   try {

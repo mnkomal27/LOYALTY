@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { authSessions } from '../db/schema.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
@@ -91,29 +91,45 @@ export function requireRole(...allowedRoles: SessionRole[]) {
 
     try {
       const tokenHash = hashToken(token);
-      const rows = await db
-        .select()
-        .from(authSessions)
-        .where(
-          and(
-            eq(authSessions.tokenHash, tokenHash),
-            isNull(authSessions.revokedAt),
-            gt(authSessions.expiresAt, new Date()),
-          ),
-        )
-        .limit(1);
+      const querySession = () =>
+        db
+          .select()
+          .from(authSessions)
+          .where(
+            and(
+              eq(authSessions.tokenHash, tokenHash),
+              isNull(authSessions.revokedAt),
+              gt(authSessions.expiresAt, sql`now()`),
+            ),
+          )
+          .limit(1);
+
+      let rows;
+      try {
+        rows = await querySession();
+      } catch (firstErr) {
+        const msg = `${(firstErr as { message?: string })?.message ?? ''} ${(firstErr as { cause?: { message?: string; code?: string } })?.cause?.message ?? ''} ${(firstErr as { cause?: { code?: string } })?.cause?.code ?? ''}`;
+        if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|57P01|08006|08003|Connection terminated|socket hang up/i.test(msg)) {
+          rows = await querySession();
+        } else {
+          throw firstErr;
+        }
+      }
 
       const session = rows[0];
       if (!session) {
-        // Attempt Firebase ID token verification for compatibility if provided
-        try {
-          const decoded = await adminAuth.verifyIdToken(token);
-          req.firebaseUid = decoded.uid;
-        } catch {
-          res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
-          return;
+        // Attempt Firebase ID token verification only if the token looks like a JWT
+        if (token.split('.').length === 3) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(token);
+            req.firebaseUid = decoded.uid;
+            res.status(403).json({ error: 'Portal session required for this action.' });
+            return;
+          } catch {
+            // Fall through to 401
+          }
         }
-        res.status(403).json({ error: 'Portal session required for this action.' });
+        res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
         return;
       }
 
@@ -133,8 +149,12 @@ export function requireRole(...allowedRoles: SessionRole[]) {
       };
       next();
     } catch (error) {
-      console.error('Session verification error:', error);
-      res.status(500).json({ error: 'Authentication verification failed.' });
+      const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+      console.error('Session verification error:', {
+        code: cause?.code,
+        message: cause?.message ?? (error instanceof Error ? error.message : String(error)),
+      });
+      res.status(503).json({ error: 'Temporary database issue verifying session. Please retry.' });
     }
   };
 }

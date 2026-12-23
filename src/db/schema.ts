@@ -490,3 +490,33 @@ export const contactInquiries = pgTable('contact_inquiries', {
   status: text('status').notNull().default('new'), // 'new' | 'reviewed'
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+// 21. seo_settings (global technical SEO & analytics config)
+export const seoSettings = pgTable('seo_settings', {
+  id: text('id').primaryKey().default('global'),
+  siteUrl: text('site_url').notNull().default(''),
+  organizationName: text('organization_name').notNull().default('MNPROJECTS'),
+  defaultOgImage: text('default_og_image'),
+  googleSiteVerification: text('google_site_verification').notNull().default(''),
+  ga4MeasurementId: text('ga4_measurement_id').notNull().default(''),
+  requireCookieConsent: boolean('require_cookie_consent').notNull().default(true),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 22. seo_pages (per-page SEO metadata and indexing rules)
+export const seoPages = pgTable('seo_pages', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  pageKey: text('page_key').notNull().unique(),
+  path: text('path').notNull(),
+  label: text('label').notNull(),
+  title: text('title').notNull(),
+  metaDescription: text('meta_description').notNull(),
+  keywords: text('keywords').notNull().default(''),
+  canonicalUrl: text('canonical_url').notNull().default(''),
+  ogImage: text('og_image'),
+  defaultImageAlt: text('default_image_alt').notNull().default(''),
+  isIndexable: boolean('is_indexable').notNull().default(false),
+  isSystemPrivate: boolean('is_system_private').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+

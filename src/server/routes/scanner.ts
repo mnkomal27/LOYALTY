@@ -1299,26 +1299,31 @@ scannerRouter.delete('/scanner/stamps/:txId', async (req: AuthedRequest, res) =>
 
 // GET /api/scanner/recent — staff's recent actions
 scannerRouter.get('/scanner/recent', async (req: AuthedRequest, res) => {
-  const bizId = req.session!.businessId!;
-  const rows = await db
-    .select({
-      id: stampTransactions.id,
-      cardId: stampTransactions.cardId,
-      customerId: stampTransactions.customerId,
-      referenceCode: stampTransactions.referenceCode,
-      stampsDelta: stampTransactions.stampsDelta,
-      purchaseAmountInr: stampTransactions.purchaseAmountInr,
-      billReference: stampTransactions.billReference,
-      note: stampTransactions.note,
-      issuedByName: stampTransactions.issuedByName,
-      createdAt: stampTransactions.createdAt,
-      customerName: customers.fullName,
-    })
-    .from(stampTransactions)
-    .innerJoin(customers, eq(stampTransactions.customerId, customers.id))
-    .where(eq(stampTransactions.businessId, bizId))
-    .orderBy(desc(stampTransactions.createdAt))
-    .limit(20);
+  try {
+    const bizId = req.session!.businessId!;
+    const rows = await db
+      .select({
+        id: stampTransactions.id,
+        cardId: stampTransactions.cardId,
+        customerId: stampTransactions.customerId,
+        referenceCode: stampTransactions.referenceCode,
+        stampsDelta: stampTransactions.stampsDelta,
+        purchaseAmountInr: stampTransactions.purchaseAmountInr,
+        billReference: stampTransactions.billReference,
+        note: stampTransactions.note,
+        issuedByName: stampTransactions.issuedByName,
+        createdAt: stampTransactions.createdAt,
+        customerName: customers.fullName,
+      })
+      .from(stampTransactions)
+      .innerJoin(customers, eq(stampTransactions.customerId, customers.id))
+      .where(eq(stampTransactions.businessId, bizId))
+      .orderBy(desc(stampTransactions.createdAt))
+      .limit(20);
 
-  res.json({ recent: rows });
+    res.json({ recent: rows });
+  } catch (err) {
+    console.error('Scanner recent fetch error:', err);
+    res.status(500).json({ error: 'Failed to load recent scanner activity.' });
+  }
 });

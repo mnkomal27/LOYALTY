@@ -30,6 +30,8 @@ import {
   type AuthedRequest,
 } from '../../middleware/auth.ts';
 import { ensurePlatformSeeded } from '../seed.ts';
+import { invalidatePublicConfigCache, invalidatePublicPlansCache } from './public.ts';
+import { invalidateSeoCache } from './seo.ts';
 import {
   checkRateLimit,
   clearRateLimit,
@@ -912,11 +914,16 @@ adminRouter.delete('/admin/businesses/:id', async (req: AuthedRequest, res) => {
 
 // Plans CRUD
 adminRouter.get('/admin/plans', async (_req, res) => {
-  const plans = await db
-    .select()
-    .from(subscriptionPlans)
-    .orderBy(asc(subscriptionPlans.sortOrder));
-  res.json({ plans });
+  try {
+    const plans = await db
+      .select()
+      .from(subscriptionPlans)
+      .orderBy(asc(subscriptionPlans.sortOrder));
+    res.json({ plans });
+  } catch (err) {
+    console.error('Admin list plans error:', err);
+    res.status(500).json({ error: 'Failed to load plans.' });
+  }
 });
 
 const planPatchSchema = z.object({
@@ -961,6 +968,7 @@ adminRouter.patch('/admin/plans/:id', async (req: AuthedRequest, res) => {
       ipAddress: getClientIp(req),
     });
 
+    invalidatePublicPlansCache();
     res.json({ plan: updated });
   } catch (err) {
     console.error('Plan update error:', err);
@@ -970,11 +978,16 @@ adminRouter.patch('/admin/plans/:id', async (req: AuthedRequest, res) => {
 
 // Promotional offers
 adminRouter.get('/admin/offers', async (_req, res) => {
-  const offers = await db
-    .select()
-    .from(promotionalOffers)
-    .orderBy(desc(promotionalOffers.createdAt));
-  res.json({ offers });
+  try {
+    const offers = await db
+      .select()
+      .from(promotionalOffers)
+      .orderBy(desc(promotionalOffers.createdAt));
+    res.json({ offers });
+  } catch (err) {
+    console.error('Admin list offers error:', err);
+    res.status(500).json({ error: 'Failed to load promotional offers.' });
+  }
 });
 
 const offerSchema = z.object({
@@ -1003,6 +1016,7 @@ adminRouter.post('/admin/offers', async (req: AuthedRequest, res) => {
       metadata: { code: offer.code, discountPercent: offer.discountPercent },
       ipAddress: getClientIp(req),
     });
+    invalidatePublicPlansCache();
     res.status(201).json({ offer });
   } catch (err) {
     console.error('Offer create error:', err);
@@ -1011,35 +1025,46 @@ adminRouter.post('/admin/offers', async (req: AuthedRequest, res) => {
 });
 
 adminRouter.delete('/admin/offers/:id', async (req: AuthedRequest, res) => {
-  await db.delete(promotionalOffers).where(eq(promotionalOffers.id, req.params.id));
-  res.json({ success: true });
+  try {
+    await db.delete(promotionalOffers).where(eq(promotionalOffers.id, req.params.id));
+    invalidatePublicPlansCache();
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Offer delete error:', err);
+    res.status(500).json({ error: 'Failed to delete promotional offer.' });
+  }
 });
 
 // Platform settings
 adminRouter.get('/admin/settings', async (_req, res) => {
-  const [settings] = await db
-    .select({
-      platformName: adminSettings.platformName,
-      brandName: adminSettings.brandName,
-      heroHeadline: adminSettings.heroHeadline,
-      heroSubtitle: adminSettings.heroSubtitle,
-      promoBannerText: adminSettings.promoBannerText,
-      logoUrl: adminSettings.logoUrl,
-      contactPhone: adminSettings.contactPhone,
-      contactAddress: adminSettings.contactAddress,
-      supportHours: adminSettings.supportHours,
-      defaultMaxStampsPerScan: adminSettings.defaultMaxStampsPerScan,
-      adminDisplayName: adminSettings.adminDisplayName,
-      adminTitle: adminSettings.adminTitle,
-      adminBio: adminSettings.adminBio,
-      adminPhotoUrl: adminSettings.adminPhotoUrl,
-      adminContactNote: adminSettings.adminContactNote,
-      pinUpdatedAt: adminSettings.pinUpdatedAt,
-    })
-    .from(adminSettings)
-    .where(eq(adminSettings.id, 'global'))
-    .limit(1);
-  res.json({ settings });
+  try {
+    const [settings] = await db
+      .select({
+        platformName: adminSettings.platformName,
+        brandName: adminSettings.brandName,
+        heroHeadline: adminSettings.heroHeadline,
+        heroSubtitle: adminSettings.heroSubtitle,
+        promoBannerText: adminSettings.promoBannerText,
+        logoUrl: adminSettings.logoUrl,
+        contactPhone: adminSettings.contactPhone,
+        contactAddress: adminSettings.contactAddress,
+        supportHours: adminSettings.supportHours,
+        defaultMaxStampsPerScan: adminSettings.defaultMaxStampsPerScan,
+        adminDisplayName: adminSettings.adminDisplayName,
+        adminTitle: adminSettings.adminTitle,
+        adminBio: adminSettings.adminBio,
+        adminPhotoUrl: adminSettings.adminPhotoUrl,
+        adminContactNote: adminSettings.adminContactNote,
+        pinUpdatedAt: adminSettings.pinUpdatedAt,
+      })
+      .from(adminSettings)
+      .where(eq(adminSettings.id, 'global'))
+      .limit(1);
+    res.json({ settings });
+  } catch (err) {
+    console.error('Admin settings load error:', err);
+    res.status(500).json({ error: 'Failed to load platform settings.' });
+  }
 });
 
 const settingsSchema = z.object({
@@ -1111,6 +1136,8 @@ adminRouter.patch('/admin/settings', async (req: AuthedRequest, res) => {
       ipAddress: getClientIp(req),
     });
 
+    invalidatePublicConfigCache();
+    invalidateSeoCache();
     res.json({ settings: updated });
   } catch (err) {
     console.error('Admin settings update error:', err);
@@ -1163,20 +1190,30 @@ adminRouter.get('/admin/audit-logs', async (_req, res) => {
 
 // Inquiries
 adminRouter.get('/admin/inquiries', async (_req, res) => {
-  const rows = await db
-    .select()
-    .from(contactInquiries)
-    .orderBy(desc(contactInquiries.createdAt))
-    .limit(100);
-  res.json({ inquiries: rows });
+  try {
+    const rows = await db
+      .select()
+      .from(contactInquiries)
+      .orderBy(desc(contactInquiries.createdAt))
+      .limit(100);
+    res.json({ inquiries: rows });
+  } catch (err) {
+    console.error('Admin inquiries error:', err);
+    res.status(500).json({ error: 'Failed to load inquiries.' });
+  }
 });
 
 adminRouter.patch('/admin/inquiries/:id', async (req, res) => {
-  await db
-    .update(contactInquiries)
-    .set({ status: 'reviewed' })
-    .where(eq(contactInquiries.id, req.params.id));
-  res.json({ success: true });
+  try {
+    await db
+      .update(contactInquiries)
+      .set({ status: 'reviewed' })
+      .where(eq(contactInquiries.id, req.params.id));
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Admin inquiry update error:', err);
+    res.status(500).json({ error: 'Failed to update inquiry.' });
+  }
 });
 
 // CSV Exports

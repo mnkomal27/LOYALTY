@@ -180,3 +180,36 @@ export interface NotificationItem {
   isRead: boolean;
   createdAt: string;
 }
+
+export interface SeoSettings {
+  id?: string;
+  siteUrl: string;
+  organizationName: string;
+  defaultOgImage: string | null;
+  googleSiteVerification: string;
+  ga4MeasurementId: string;
+  requireCookieConsent: boolean;
+  updatedAt?: string;
+}
+
+export interface SeoPageConfig {
+  id?: string;
+  pageKey: string;
+  path: string;
+  label: string;
+  title: string;
+  metaDescription: string;
+  keywords: string;
+  canonicalUrl: string;
+  ogImage: string | null;
+  defaultImageAlt: string;
+  isIndexable: boolean;
+  isSystemPrivate: boolean;
+  updatedAt?: string;
+}
+
+export interface PublicSeoPayload {
+  settings: SeoSettings;
+  pages: SeoPageConfig[];
+}
+

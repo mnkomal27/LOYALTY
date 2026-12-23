@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Globe,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -43,6 +44,7 @@ import { haptics } from '../../lib/haptics';
 import { buildJoinWalletUrl } from '../../lib/walletUrl';
 import { AnimatedBackdrop } from '../ui/AnimatedBackdrop';
 import { QrCodeDisplay } from '../QrCodeDisplay';
+import { SeoAdminPanel } from './SeoAdminPanel';
 import {
   AnimatedNumber,
   ConfirmDeleteModal,
@@ -75,6 +77,7 @@ type AdminTab =
   | 'businesses'
   | 'pricing'
   | 'platform'
+  | 'seo'
   | 'transactions'
   | 'audit'
   | 'inquiries'
@@ -800,7 +803,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
             </div>
             <div>
               <h1 className="font-display text-lg font-bold text-white">Super Admin</h1>
-              <p className="text-xs text-zinc-400">6-digit security PIN · No email required</p>
+              <p className="text-xs text-zinc-400">6-digit security PIN</p>
             </div>
           </div>
 
@@ -961,6 +964,7 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
     { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
     { id: 'transactions', label: 'Transactions', icon: CreditCard },
     { id: 'platform', label: 'Platform Content', icon: Settings },
+    { id: 'seo', label: 'SEO & Analytics', icon: Globe },
     { id: 'audit', label: 'Audit Logs', icon: FileText },
     { id: 'inquiries', label: 'Inquiries', icon: Mail },
     { id: 'security', label: 'Security & PIN', icon: KeyRound },
@@ -1700,6 +1704,27 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 </div>
               </div>
 
+              <div className="rounded-xl border border-sky-400/20 bg-[#080F1D]/70 p-4 space-y-2.5">
+                <p className="text-xs font-semibold text-sky-300">
+                  SEO &amp; Search Preview
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Search engines read your base tags from <span className="font-mono text-slate-300">index.html</span> (title, meta description, OpenGraph, Twitter Card &amp; Schema.org JSON-LD), and the live browser tab updates automatically from your Platform Name and Hero Subtitle above.
+                </p>
+                <div className="rounded-lg border border-white/10 bg-[#0C1322] p-3.5 space-y-1">
+                  <p className="truncate text-[11px] text-emerald-300/80">
+                    {typeof window !== 'undefined' ? window.location.origin : 'https://loyalty.mnprojects.in'}
+                  </p>
+                  <p className="truncate text-sm font-semibold text-sky-300">
+                    {settingsForm.platformName || 'MNPROJECTS LOYALTY'} — Smart Digital Loyalty, QR &amp; Customer Management
+                  </p>
+                  <p className="line-clamp-2 text-xs leading-relaxed text-slate-300">
+                    {settingsForm.heroSubtitle ||
+                      'Smart digital loyalty cards, QR rewards, staff scanner, and multi-tenant customer management platform built for businesses across India.'}
+                  </p>
+                </div>
+              </div>
+
               <button
                 type="submit"
                 className="animated-cta btn-press rounded-lg px-5 py-2.5 text-xs font-bold text-slate-950 cursor-pointer"
@@ -1707,6 +1732,15 @@ export function AdminPortal({ walletBaseUrl, onNavigate, onConfigUpdated }: Admi
                 Save Platform Settings
               </button>
             </form>
+          )}
+
+          {/* SEO & ANALYTICS */}
+          {tab === 'seo' && (
+            <SeoAdminPanel
+              key="seo"
+              onNotify={showNotice}
+              onSeoUpdated={onConfigUpdated}
+            />
           )}
 
           {/* TRANSACTIONS */}

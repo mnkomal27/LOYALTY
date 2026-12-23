@@ -284,28 +284,33 @@ customerRouter.post('/customer/cards/:cardId/rotate-qr', async (req: AuthedReque
 });
 
 customerRouter.post('/customer/notifications/read', async (req: AuthedRequest, res) => {
-  const [profile] = await db
-    .select({ phone: profiles.phone })
-    .from(profiles)
-    .where(eq(profiles.id, req.session!.profileId!))
-    .limit(1);
+  try {
+    const [profile] = await db
+      .select({ phone: profiles.phone })
+      .from(profiles)
+      .where(eq(profiles.id, req.session!.profileId!))
+      .limit(1);
 
-  if (profile?.phone) {
-    const custRows = await db
-      .select({ id: customers.id })
-      .from(customers)
-      .where(eq(customers.phone, profile.phone));
-    if (custRows.length) {
-      await db
-        .update(notifications)
-        .set({ isRead: true })
-        .where(
-          inArray(
-            notifications.customerId,
-            custRows.map((c) => c.id),
-          ),
-        );
+    if (profile?.phone) {
+      const custRows = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.phone, profile.phone));
+      if (custRows.length) {
+        await db
+          .update(notifications)
+          .set({ isRead: true })
+          .where(
+            inArray(
+              notifications.customerId,
+              custRows.map((c) => c.id),
+            ),
+          );
+      }
     }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Customer notifications read error:', err);
+    res.status(500).json({ error: 'Failed to mark notifications as read.' });
   }
-  res.json({ success: true });
 });

@@ -24,6 +24,14 @@ export function buildDirectCardWalletUrl(cardQrToken: string, configuredUrl?: st
   return `${base}/wallet/${encodeURIComponent(cardQrToken)}`;
 }
 
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function parseStandaloneWalletRoute(
   pathname: string,
   search: string,
@@ -31,15 +39,15 @@ export function parseStandaloneWalletRoute(
   const cleanPath = pathname.replace(/\/+$/, '');
 
   if (cleanPath.startsWith('/join/')) {
-    const token = decodeURIComponent(cleanPath.slice('/join/'.length).trim());
+    const token = safeDecode(cleanPath.slice('/join/'.length).trim());
     if (token) return { mode: 'join', token };
   }
   if (cleanPath.startsWith('/wallet/')) {
-    const token = decodeURIComponent(cleanPath.slice('/wallet/'.length).trim());
+    const token = safeDecode(cleanPath.slice('/wallet/'.length).trim());
     if (token) return { mode: 'wallet', token };
   }
   if (cleanPath.startsWith('/w/')) {
-    const token = decodeURIComponent(cleanPath.slice('/w/'.length).trim());
+    const token = safeDecode(cleanPath.slice('/w/'.length).trim());
     if (token) return { mode: 'join', token };
   }
 

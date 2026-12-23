@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { adminSettings, subscriptionPlans } from '../db/schema.ts';
+import { adminSettings, seoPages, seoSettings, subscriptionPlans } from '../db/schema.ts';
 import { hashSecret } from '../middleware/auth.ts';
 
 let seededOnce = false;
+let seedPromise: Promise<void> | null = null;
 
 const DEFAULT_PLANS = [
   {
@@ -64,6 +65,20 @@ const DEFAULT_PLANS = [
 
 export async function ensurePlatformSeeded(): Promise<void> {
   if (seededOnce) return;
+  if (!seedPromise) {
+    seedPromise = runPlatformSeed()
+      .then(() => {
+        seededOnce = true;
+      })
+      .catch((err) => {
+        seedPromise = null;
+        throw err;
+      });
+  }
+  return seedPromise;
+}
+
+async function runPlatformSeed(): Promise<void> {
 
   for (const plan of DEFAULT_PLANS) {
     await db
@@ -76,6 +91,97 @@ export async function ensurePlatformSeeded(): Promise<void> {
     .insert(adminSettings)
     .values({ id: 'global' })
     .onConflictDoNothing({ target: adminSettings.id });
+
+  await db
+    .insert(seoSettings)
+    .values({
+      id: 'global',
+      organizationName: 'MNPROJECTS',
+      defaultOgImage: '/assets/aistudio/logo_mn_0dae1ba5.jpeg',
+      requireCookieConsent: true,
+    })
+    .onConflictDoNothing({ target: seoSettings.id });
+
+  const DEFAULT_SEO_PAGES = [
+    {
+      pageKey: 'home',
+      path: '/',
+      label: 'Home Page (Public)',
+      title: 'MNPROJECTS LOYALTY — Digital Loyalty Cards & QR Rewards',
+      metaDescription:
+        'Smart digital loyalty cards, QR stamp rewards, staff scanner, and customer management built for cafés, restaurants, salons, and retail stores in India.',
+      keywords:
+        'digital loyalty cards, QR rewards India, stamp card app, cafe loyalty program, customer retention SaaS, MNPROJECTS LOYALTY',
+      canonicalUrl: '',
+      ogImage: '/assets/aistudio/logo_mn_0dae1ba5.jpeg',
+      defaultImageAlt:
+        'MNPROJECTS LOYALTY metallic digital stamp cards, QR rewards workflow, and customer wallet',
+      isIndexable: true,
+      isSystemPrivate: false,
+    },
+    {
+      pageKey: 'business',
+      path: '/#/business',
+      label: 'Business Owner Portal (Private)',
+      title: 'Business Portal — MNPROJECTS LOYALTY',
+      metaDescription:
+        'Private business owner dashboard for managing loyalty programs, customers, staff access, QR codes, and reports.',
+      keywords: '',
+      canonicalUrl: '',
+      ogImage: null,
+      defaultImageAlt: 'Business Owner Dashboard',
+      isIndexable: false,
+      isSystemPrivate: true,
+    },
+    {
+      pageKey: 'staff',
+      path: '/#/staff',
+      label: 'Staff QR Scanner (Private)',
+      title: 'Staff QR Scanner — MNPROJECTS LOYALTY',
+      metaDescription:
+        'Private counter scanner for issuing digital loyalty cards, awarding stamps, and redeeming customer rewards.',
+      keywords: '',
+      canonicalUrl: '',
+      ogImage: null,
+      defaultImageAlt: 'Staff QR Scanner',
+      isIndexable: false,
+      isSystemPrivate: true,
+    },
+    {
+      pageKey: 'admin',
+      path: '/#/admin',
+      label: 'Super Admin Control Panel (Private)',
+      title: 'Super Admin — MNPROJECTS LOYALTY',
+      metaDescription: 'Private platform administration portal for MNPROJECTS LOYALTY.',
+      keywords: '',
+      canonicalUrl: '',
+      ogImage: null,
+      defaultImageAlt: 'Super Admin Portal',
+      isIndexable: false,
+      isSystemPrivate: true,
+    },
+    {
+      pageKey: 'wallet',
+      path: '/wallet',
+      label: 'Customer QR Wallet (Private)',
+      title: 'My Loyalty Wallet — MNPROJECTS LOYALTY',
+      metaDescription:
+        'PIN-protected personal digital loyalty wallet showing only your stamps and unlocked rewards.',
+      keywords: '',
+      canonicalUrl: '',
+      ogImage: null,
+      defaultImageAlt: 'Personal Digital Loyalty Wallet',
+      isIndexable: false,
+      isSystemPrivate: true,
+    },
+  ];
+
+  for (const page of DEFAULT_SEO_PAGES) {
+    await db
+      .insert(seoPages)
+      .values(page)
+      .onConflictDoNothing({ target: seoPages.pageKey });
+  }
 
   // One-time secure server-side provisioning if SUPER_ADMIN_INITIAL_PIN is set in env
   const envPin = (process.env['SUPER_ADMIN_INITIAL_PIN'] ?? '').trim();
@@ -100,6 +206,4 @@ export async function ensurePlatformSeeded(): Promise<void> {
         .where(eq(adminSettings.id, 'global'));
     }
   }
-
-  seededOnce = true;
 }

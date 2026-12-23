@@ -224,6 +224,7 @@ export async function dispatchSmsOtp(
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: body.toString(),
+        signal: AbortSignal.timeout(8000),
       });
       if (!resp.ok) {
         return { delivered: false, provider: 'twilio', error: `Twilio returned HTTP ${resp.status}.` };
@@ -253,6 +254,7 @@ export async function dispatchSmsOtp(
           variables_values: code,
           numbers: tenDigits,
         }),
+        signal: AbortSignal.timeout(8000),
       });
       if (!resp.ok) {
         return { delivered: false, provider: 'fast2sms', error: `Fast2SMS returned HTTP ${resp.status}.` };
@@ -280,6 +282,7 @@ export async function dispatchSmsOtp(
           mobile: phone.replace(/^\+/, ''),
           otp: code,
         }),
+        signal: AbortSignal.timeout(8000),
       });
       if (!resp.ok) {
         return { delivered: false, provider: 'msg91', error: `MSG91 returned HTTP ${resp.status}.` };

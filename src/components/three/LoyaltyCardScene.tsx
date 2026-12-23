@@ -207,8 +207,6 @@ function createRoundedRectShape(width: number, height: number, radius: number): 
   return s;
 }
 
-const _target = { rx: 0, ry: 0 };
-
 export function LoyaltyCardScene() {
   const mountRef = useRef<HTMLDivElement>(null);
 
@@ -238,25 +236,29 @@ export function LoyaltyCardScene() {
     camera.position.set(0, 0.15, 7.6);
 
     let renderer: THREE.WebGLRenderer;
+    let envTarget: THREE.WebGLRenderTarget | null = null;
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
         alpha: true,
         powerPreference: 'high-performance',
       });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
+      renderer.setSize(width, height);
+      container.appendChild(renderer.domElement);
+
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envTarget.texture;
+      pmremGenerator.dispose();
     } catch {
+      envTarget?.dispose();
       return;
     }
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
-    renderer.setSize(width, height);
-    container.appendChild(renderer.domElement);
-
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmremGenerator.dispose();
+    const target = { rx: 0, ry: 0 };
 
     // Colored Studio Lighting Rig (emerald-cyan key + warm amber rim)
     const hemi = new THREE.HemisphereLight(0x93c5fd, 0x064e3b, 0.95);
@@ -392,8 +394,8 @@ export function LoyaltyCardScene() {
       const rect = container.getBoundingClientRect();
       const nx = (ev.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
       const ny = (ev.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
-      _target.ry = nx * 0.45;
-      _target.rx = ny * 0.28;
+      target.ry = nx * 0.45;
+      target.rx = ny * 0.28;
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
 
@@ -413,7 +415,8 @@ export function LoyaltyCardScene() {
 
     let frameId = 0;
     let disposed = false;
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -438,8 +441,16 @@ export function LoyaltyCardScene() {
     let isVisible = true;
     let loopRunning = false;
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && isVisible && !loopRunning && !prefersReduced && !disposed) {
+        timer.update();
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const scheduleNext = () => {
-      if (disposed || prefersReduced || !isVisible) {
+      if (disposed || prefersReduced || !isVisible || document.hidden) {
         loopRunning = false;
         return;
       }
@@ -453,23 +464,24 @@ export function LoyaltyCardScene() {
 
     const tick = () => {
       if (disposed) return;
-      if (!isVisible && !prefersReduced) {
+      if ((!isVisible || document.hidden) && !prefersReduced) {
         loopRunning = false;
         return;
       }
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const t = clock.getElapsedTime();
+      timer.update();
+      const dt = Math.min(timer.getDelta(), 0.05);
+      const t = timer.getElapsed();
 
       if (!prefersReduced) {
         heroGroup.rotation.y = THREE.MathUtils.damp(
           heroGroup.rotation.y,
-          -0.26 + Math.sin(t * 0.45) * 0.14 + _target.ry,
+          -0.26 + Math.sin(t * 0.45) * 0.14 + target.ry,
           4,
           dt,
         );
         heroGroup.rotation.x = THREE.MathUtils.damp(
           heroGroup.rotation.x,
-          -0.1 + Math.cos(t * 0.35) * 0.05 + _target.rx,
+          -0.1 + Math.cos(t * 0.35) * 0.05 + target.rx,
           4,
           dt,
         );
@@ -477,7 +489,7 @@ export function LoyaltyCardScene() {
 
         qrGroup.rotation.y = THREE.MathUtils.damp(
           qrGroup.rotation.y,
-          0.35 + t * 0.25 + _target.ry * 0.6,
+          0.35 + t * 0.25 + target.ry * 0.6,
           3.5,
           dt,
         );
@@ -485,7 +497,12 @@ export function LoyaltyCardScene() {
         orbitRing.rotation.z = t * 0.08;
       }
 
-      renderer.render(scene, camera);
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        loopRunning = false;
+        return;
+      }
       scheduleNext();
     };
 
@@ -494,8 +511,8 @@ export function LoyaltyCardScene() {
         ? new IntersectionObserver(
             ([entry]) => {
               isVisible = Boolean(entry?.isIntersecting);
-              if (isVisible && !loopRunning && !prefersReduced && !disposed) {
-                clock.getDelta();
+              if (isVisible && !document.hidden && !loopRunning && !prefersReduced && !disposed) {
+                timer.update();
                 tick();
               }
             },
@@ -513,6 +530,9 @@ export function LoyaltyCardScene() {
       clearTimeout(frameId);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      timer.dispose();
+      envTarget?.dispose();
       frontTex.dispose();
       qrTex.dispose();
       bodyGeo.dispose();
